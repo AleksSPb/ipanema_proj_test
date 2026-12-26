@@ -4,9 +4,12 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.dao.DataAccessException;
+import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -16,9 +19,12 @@ import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import tools.jackson.databind.ObjectMapper;
 import ru.booking.integration.IntegrationController;
+import ru.booking.identity.JwtService;
 
 import java.time.OffsetDateTime;
 import java.time.LocalDate;
+import java.time.ZoneId;
+import java.time.temporal.ChronoUnit;
 import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.List;
@@ -30,9 +36,15 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @Testcontainers
 @SpringBootTest
+@AutoConfigureMockMvc
 class BookingDatabaseTest {
     @Container
     static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:17");
@@ -49,6 +61,8 @@ class BookingDatabaseTest {
     @Autowired IntegrationController integration;
     @Autowired BookingController bookings;
     @Autowired ObjectMapper json;
+    @Autowired MockMvc mockMvc;
+    @Autowired JwtService jwtService;
     private UUID business;
     private UUID room;
     private UUID client;
@@ -186,9 +200,155 @@ class BookingDatabaseTest {
         jdbc.update("INSERT INTO tariff_rule(business_id,room_id,day_of_week,from_minute,to_minute,min_duration_minutes,price_per_hour) VALUES (?,?,?,?,?,?,?)",
                 business, room, 1, 0, 1440, 0, new BigDecimal("100.00"));
 
-        var result = bookings.availability("test-" + business, room, LocalDate.parse("2027-01-04"));
+        var result = bookings.availability("test-" + business, room, LocalDate.parse("2027-01-04"), 30);
 
         assertEquals(48, ((List<?>) result.get("free")).size());
+    }
+
+    @Test
+    void availabilityFiltersSlotsByRequestedDurationAndExistingBookings() {
+        jdbc.update("INSERT INTO room_schedule(business_id,room_id,day_of_week,open_minute,close_minute) VALUES (?,?,?,?,?)",
+                business, room, 1, 600, 720);
+        jdbc.update("INSERT INTO tariff_rule(business_id,room_id,day_of_week,from_minute,to_minute,min_duration_minutes,price_per_hour) VALUES (?,?,?,?,?,?,?)",
+                business, room, 1, 600, 720, 0, new BigDecimal("100.00"));
+        insert(start, start.plusHours(1), "CONFIRMED", business, room, client);
+
+        var oneHour = bookings.availability("test-" + business, room, LocalDate.parse("2027-01-04"), 60);
+        var twoHours = bookings.availability("test-" + business, room, LocalDate.parse("2027-01-04"), 120);
+
+        assertEquals(1, ((List<?>) oneHour.get("free")).size());
+        assertEquals(0, ((List<?>) twoHours.get("free")).size());
+    }
+
+    @Test
+    void availabilityRejectsDurationNotAlignedToRoomSlot() {
+        var error = assertThrows(ResponseStatusException.class,
+                () -> bookings.availability("test-" + business, room, LocalDate.parse("2027-01-04"), 45));
+
+        assertEquals(422, error.getStatusCode().value());
+    }
+
+    @Test
+    void availabilityHttpErrorHasUnprocessableStatusAndReadableDetail() throws Exception {
+        mockMvc.perform(get("/api/v1/public/test-" + business + "/rooms/" + room + "/availability")
+                        .param("date", "2027-01-04")
+                        .param("durationMinutes", "45"))
+                .andExpect(status().isUnprocessableEntity())
+                .andExpect(jsonPath("$.status").value(422))
+                .andExpect(jsonPath("$.detail").value("Длительность должна быть не меньше 30 минут и кратна шагу бронирования 30 минут."));
+    }
+
+    @Test
+    void quoteHttpErrorExplainsClosedSchedule() throws Exception {
+        var body = new BookingController.SlotRequest(room, start, start.plusHours(1));
+
+        mockMvc.perform(post("/api/v1/public/test-" + business + "/quote")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsString(body)))
+                .andExpect(status().isUnprocessableEntity())
+                .andExpect(jsonPath("$.status").value(422))
+                .andExpect(jsonPath("$.detail").value("В выбранное время зал закрыт."));
+    }
+
+    @Test
+    void quoteHttpErrorExplainsWhenDurationDoesNotFitSchedule() throws Exception {
+        jdbc.update("INSERT INTO room_schedule(business_id,room_id,day_of_week,open_minute,close_minute) VALUES (?,?,?,?,?)",
+                business, room, 1, 600, 660);
+        var body = new BookingController.SlotRequest(room, start, start.plusHours(2));
+
+        mockMvc.perform(post("/api/v1/public/test-" + business + "/quote")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsString(body)))
+                .andExpect(status().isUnprocessableEntity())
+                .andExpect(jsonPath("$.status").value(422))
+                .andExpect(jsonPath("$.detail").value("Выбранный интервал не помещается в расписание зала. Выберите другое время или меньшую длительность."));
+    }
+
+    @Test
+    void bookingConflictHttpErrorExplainsThatSlotWasTaken() throws Exception {
+        jdbc.update("INSERT INTO room_schedule(business_id,room_id,day_of_week,open_minute,close_minute) VALUES (?,?,?,?,?)",
+                business, room, 1, 600, 660);
+        jdbc.update("INSERT INTO tariff_rule(business_id,room_id,day_of_week,from_minute,to_minute,min_duration_minutes,price_per_hour) VALUES (?,?,?,?,?,?,?)",
+                business, room, 1, 600, 660, 0, new BigDecimal("100.00"));
+        insert(start, start.plusHours(1), "CONFIRMED", business, room, client);
+        var body = new BookingController.ClientCreate(room, start, start.plusHours(1), "Client");
+
+        mockMvc.perform(post("/api/v1/public/test-" + business + "/bookings")
+                        .header("Authorization", "Bearer " + jwtService.issue(client))
+                        .header("Idempotency-Key", "overlap-test")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsString(body)))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.status").value(409))
+                .andExpect(jsonPath("$.detail").value("Этот интервал уже занят. Обновите список свободного времени и выберите другой слот."));
+    }
+
+    @Test
+    void scheduleUpdateRejectsExcludingActiveBookingAndLeavesScheduleUnchanged() throws Exception {
+        jdbc.update("INSERT INTO business_member(business_id,user_id,role) VALUES (?,?,'OWNER')", business, client);
+        jdbc.update("INSERT INTO room_schedule(business_id,room_id,day_of_week,open_minute,close_minute) VALUES (?,?,?,?,?)",
+                business, room, 1, 600, 720);
+        insert(start, start.plusHours(2), "CONFIRMED", business, room, client);
+
+        mockMvc.perform(put("/api/v1/businesses/" + business + "/rooms/" + room + "/schedule")
+                        .header("Authorization", "Bearer " + jwtService.issue(client))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("[{\"dayOfWeek\":1,\"openMinute\":720,\"closeMinute\":780}]"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.status").value(409))
+                .andExpect(jsonPath("$.detail").value("Нельзя закрыть время действующей брони. Сначала отмените бронь клиента."));
+
+        assertEquals(1, jdbc.queryForObject("SELECT count(*) FROM room_schedule WHERE business_id=? AND room_id=? "
+                + "AND day_of_week=1 AND open_minute=600 AND close_minute=720", Integer.class, business, room));
+    }
+
+    @Test
+    void scheduleUpdateAllowsClosingTimeOfFullyPastBooking() throws Exception {
+        jdbc.update("INSERT INTO business_member(business_id,user_id,role) VALUES (?,?,'OWNER')", business, client);
+        OffsetDateTime pastStart = OffsetDateTime.now(ZoneId.of("Europe/Moscow"))
+                .minusDays(2).truncatedTo(ChronoUnit.HOURS);
+        insert(pastStart, pastStart.plusHours(1), "CONFIRMED", business, room, client);
+
+        mockMvc.perform(put("/api/v1/businesses/" + business + "/rooms/" + room + "/schedule")
+                        .header("Authorization", "Bearer " + jwtService.issue(client))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("[]"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(0));
+
+        assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM room_schedule WHERE business_id=? AND room_id=?",
+                Integer.class, business, room));
+    }
+
+    @Test
+    void scheduleUpdateIgnoresCancelledAndCompletedBookings() throws Exception {
+        jdbc.update("INSERT INTO business_member(business_id,user_id,role) VALUES (?,?,'OWNER')", business, client);
+        insert(start, start.plusHours(1), "CANCELLED", business, room, client);
+        insert(start.plusHours(2), start.plusHours(3), "COMPLETED", business, room, client);
+
+        mockMvc.perform(put("/api/v1/businesses/" + business + "/rooms/" + room + "/schedule")
+                        .header("Authorization", "Bearer " + jwtService.issue(client))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("[]"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(0));
+    }
+
+    @Test
+    void protectedEndpointReturnsReadableUnauthorizedProblem() throws Exception {
+        mockMvc.perform(get("/api/v1/businesses/" + business + "/rooms"))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.status").value(401))
+                .andExpect(jsonPath("$.detail").value("Для этого действия необходимо войти в аккаунт."));
+    }
+
+    @Test
+    void protectedEndpointRejectsInvalidTokenWithReadableUnauthorizedProblem() throws Exception {
+        mockMvc.perform(get("/api/v1/businesses/" + business + "/rooms")
+                        .header("Authorization", "Bearer invalid-token"))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.status").value(401))
+                .andExpect(jsonPath("$.detail").value("Сессия истекла или токен недействителен. Войдите в аккаунт повторно."));
     }
 
     private UUID insert(OffsetDateTime from, OffsetDateTime to, String status, UUID bid, UUID roomId, UUID clientId) {

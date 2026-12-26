@@ -16,18 +16,19 @@ public final class BookingRules {
         if (businessZone == null) throw new IllegalArgumentException("Business timezone is required");
         if (slotMinutes <= 0 || minDurationMinutes <= 0) throw new IllegalArgumentException("Room duration settings must be positive");
         if (!startsAt.isBefore(endsAt)) throw new IllegalArgumentException("Booking end must be after start");
-        if (startsAt.isBefore(now)) throw new IllegalArgumentException("Booking cannot start in the past");
+        if (startsAt.isBefore(now)) throw new IllegalArgumentException("Выбранное время уже прошло.");
         long duration = Duration.between(startsAt.toInstant(), endsAt.toInstant()).toMinutes();
         if (Duration.between(startsAt.toInstant(), endsAt.toInstant()).getSeconds() % 60 != 0
                 || duration < minDurationMinutes || duration % slotMinutes != 0) {
-            throw new IllegalArgumentException("Booking must align to slotMinutes and meet minDurationMinutes");
+            throw new IllegalArgumentException("Длительность должна быть не меньше " + minDurationMinutes
+                    + " минут и кратна шагу бронирования " + slotMinutes + " минут.");
         }
         ZonedDateTime businessStart = startsAt.withZoneSameInstant(businessZone);
         if (businessStart.getSecond() != 0 || businessStart.getNano() != 0
                 || (businessStart.getHour() * 60 + businessStart.getMinute()) % slotMinutes != 0) {
-            throw new IllegalArgumentException("Booking start must align to slotMinutes in the business timezone");
+            throw new IllegalArgumentException("Время начала должно быть кратно шагу бронирования " + slotMinutes + " минут.");
         }
-        if (schedule == null || schedule.isEmpty()) throw new IllegalArgumentException("Room is closed on this date");
+        if (schedule == null || schedule.isEmpty()) throw new IllegalArgumentException("В выбранное время зал закрыт.");
 
         // Check each slot in the business timezone, so a booking crossing midnight uses both weekdays.
         ZonedDateTime cursor = startsAt.withZoneSameInstant(businessZone);
@@ -41,7 +42,7 @@ public final class BookingRules {
                     ? next.getHour() * 60 + next.getMinute() : 1440;
             boolean covered = schedule.stream().anyMatch(i -> i.dayOfWeek() == weekday
                     && i.openMinute() <= openMinute && i.closeMinute() >= closeMinute);
-            if (!covered) throw new IllegalArgumentException("Booking includes time outside the room schedule");
+            if (!covered) throw new IllegalArgumentException("Выбранный интервал не помещается в расписание зала. Выберите другое время или меньшую длительность.");
             cursor = next;
         }
     }

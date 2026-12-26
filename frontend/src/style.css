@@ -33,6 +33,7 @@ input:focus, select:focus { outline: 2px solid #b9ddc9; border-color: #4b9670; }
 .room-card small { color: #79867f; }
 .room-form { border-top: 1px solid #e8eee9; padding-top: 20px; margin-top: 22px; }
 .calendar-card { min-width: 0; }
+.calendar-event-title { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .rules-editor { margin-top: 14px; overflow-x: auto; }
 .hour-head, .hour-row { display: grid; grid-template-columns: 104px minmax(600px, 1fr); align-items: center; gap: 8px; }
 .hour-head { color: #758179; font-size: 10px; margin: 14px 0 4px; }

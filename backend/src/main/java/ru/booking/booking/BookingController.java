@@ -97,8 +97,15 @@ public class BookingController {
     }
 
     @GetMapping("/public/{slug}/rooms/{id}/availability")
-    public Map<String, Object> availability(@PathVariable String slug, @PathVariable UUID id, @RequestParam LocalDate date) {
+    public Map<String, Object> availability(@PathVariable String slug, @PathVariable UUID id, @RequestParam LocalDate date,
+                                           @RequestParam(required = false) Integer durationMinutes) {
         BusinessDto business = business(slug); RoomConfig room = room(business.id(), id);
+        int requestedDuration = durationMinutes == null ? room.minDurationMinutes() : durationMinutes;
+        if (requestedDuration < room.minDurationMinutes() || requestedDuration % room.slotMinutes() != 0) {
+            throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY,
+                    "Длительность должна быть не меньше " + room.minDurationMinutes()
+                            + " минут и кратна шагу бронирования " + room.slotMinutes() + " минут.");
+        }
         ZoneId zone = ZoneId.of(business.timezone());
         List<ScheduleInterval> intervals = schedule(business.id(), id);
         List<Map<String, Object>> free = new ArrayList<>();
@@ -106,7 +113,7 @@ public class BookingController {
             if (interval.dayOfWeek() != date.getDayOfWeek().getValue()) continue;
             for (int minute = interval.openMinute(); minute < interval.closeMinute(); minute += room.slotMinutes()) {
                 ZonedDateTime start = date.atStartOfDay(zone).plusMinutes(minute);
-                ZonedDateTime end = start.plusMinutes(room.minDurationMinutes());
+                ZonedDateTime end = start.plusMinutes(requestedDuration);
                 if (!start.isAfter(ZonedDateTime.now(zone))) continue;
                 try { validateAndQuote(business.id(), id, start.toOffsetDateTime(), end.toOffsetDateTime()); }
                 catch (ResponseStatusException e) { continue; }
@@ -174,7 +181,7 @@ public class BookingController {
             enqueue(bid, "booking.created", created);
             return created;
         } catch (DataIntegrityViolationException e) {
-            throw conflict("Room time overlaps another booking");
+            throw conflict("Этот интервал уже занят. Обновите список свободного времени и выберите другой слот.");
         }
     }
 

@@ -30,8 +30,9 @@ public final class PricingService {
             int weekday = cursor.getDayOfWeek().getValue();
             TariffRule rule = tariffs.stream()
                     .filter(t -> t.covers(weekday, minute, durationMinutes))
-                    .max(Comparator.comparingInt(TariffRule::minDurationMinutes))
-                    .orElseThrow(() -> new IllegalArgumentException("No tariff for booking slot"));
+                    .max(Comparator.comparingInt(TariffRule::minDurationMinutes)
+                            .thenComparingInt(t -> t.dayOfWeek() == 0 ? 0 : 1))
+                    .orElseThrow(() -> new IllegalArgumentException("На выбранное время не задан тариф."));
             int slotLength = Math.toIntExact(Duration.between(cursor.toInstant(), next.toInstant()).toMinutes());
             BigDecimal amount = rule.pricePerHour().multiply(BigDecimal.valueOf(slotLength))
                     .divide(MINUTES_PER_HOUR, 8, RoundingMode.HALF_UP);

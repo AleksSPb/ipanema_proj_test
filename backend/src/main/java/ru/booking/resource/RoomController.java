@@ -20,6 +20,9 @@ import ru.booking.tenant.BusinessController;
 
 import java.util.List;
 import java.util.UUID;
+import java.time.OffsetDateTime;
+import java.time.ZoneId;
+import java.time.ZonedDateTime;
 
 @RestController
 @RequestMapping("/api/v1/businesses/{bid}/rooms")
@@ -66,6 +69,7 @@ public class RoomController {
                                                   @PathVariable UUID id, @RequestBody List<ScheduleInterval> intervals) {
         member(bid, userId); requireRoom(bid, id);
         if (intervals == null) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Schedule must be an array");
+        ensureFutureBookingsFitSchedule(bid, id, intervals);
         try {
             jdbc.update("DELETE FROM room_schedule WHERE business_id=? AND room_id=?", bid, id);
             for (ScheduleInterval interval : intervals) jdbc.update("INSERT INTO room_schedule(business_id,room_id,day_of_week,open_minute,close_minute) VALUES (?,?,?,?,?)",
@@ -73,6 +77,46 @@ public class RoomController {
         } catch (DataIntegrityViolationException e) { throw new ResponseStatusException(HttpStatus.CONFLICT, "Schedule intervals overlap or are invalid"); }
         return intervals;
     }
+
+    private void ensureFutureBookingsFitSchedule(UUID bid, UUID roomId, List<ScheduleInterval> intervals) {
+        String timezone = jdbc.queryForObject("SELECT timezone FROM business WHERE id=?", String.class, bid);
+        Integer slotMinutes = jdbc.queryForObject("SELECT slot_minutes FROM room WHERE business_id=? AND id=?", Integer.class, bid, roomId);
+        ZoneId zone = ZoneId.of(timezone);
+        OffsetDateTime now = OffsetDateTime.now(zone);
+        List<BookedInterval> bookings = jdbc.query(
+                "SELECT starts_at,ends_at FROM booking WHERE business_id=? AND room_id=? AND status='CONFIRMED' AND ends_at > ?",
+                (rs, row) -> new BookedInterval(rs.getObject("starts_at", OffsetDateTime.class),
+                        rs.getObject("ends_at", OffsetDateTime.class)), bid, roomId, now);
+        for (BookedInterval booking : bookings) {
+            if (!isCoveredBySchedule(booking, intervals, zone, slotMinutes, now)) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT,
+                        "Нельзя закрыть время действующей брони. Сначала отмените бронь клиента.");
+            }
+        }
+    }
+
+    private static boolean isCoveredBySchedule(BookedInterval booking, List<ScheduleInterval> intervals,
+                                               ZoneId zone, int slotMinutes, OffsetDateTime now) {
+        ZonedDateTime end = booking.endsAt().atZoneSameInstant(zone);
+        ZonedDateTime cursor = booking.startsAt().atZoneSameInstant(zone);
+        while (cursor.toInstant().isBefore(end.toInstant())) {
+            ZonedDateTime next = cursor.plusMinutes(slotMinutes);
+            if (next.toInstant().isAfter(end.toInstant())) next = end;
+            if (next.toInstant().isAfter(now.toInstant())) {
+                int weekday = cursor.getDayOfWeek().getValue();
+                int openMinute = cursor.getHour() * 60 + cursor.getMinute();
+                int closeMinute = next.toLocalDate().equals(cursor.toLocalDate())
+                        ? next.getHour() * 60 + next.getMinute() : 1440;
+                boolean covered = intervals.stream().anyMatch(interval -> interval.dayOfWeek() == weekday
+                        && interval.openMinute() <= openMinute && interval.closeMinute() >= closeMinute);
+                if (!covered) return false;
+            }
+            cursor = next;
+        }
+        return true;
+    }
+
+    private record BookedInterval(OffsetDateTime startsAt, OffsetDateTime endsAt) {}
 
     @GetMapping("/{id}/tariffs")
     public List<TariffRule> tariffs(@AuthenticationPrincipal UUID userId, @PathVariable UUID bid, @PathVariable UUID id) {

@@ -326,6 +326,12 @@ paths:
             application/problem+json:
               schema:
                 $ref: '#/components/schemas/Problem'
+        '409':
+          description: Расписание нельзя изменить, пока в исключаемом интервале есть действующая бронь.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '401':
           description: Ошибка
           content:
@@ -795,6 +801,12 @@ paths:
             application/problem+json:
               schema:
                 $ref: '#/components/schemas/Problem'
+        '422':
+          description: Некорректная длительность бронирования
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
       parameters:
       - name: slug
         in: path
@@ -813,6 +825,13 @@ paths:
         schema:
           type: string
           format: date
+      - name: durationMinutes
+        in: query
+        required: false
+        description: Длительность запрашиваемого интервала. Если не задана, используется минимальная длительность зала.
+        schema:
+          type: integer
+          minimum: 1
       security: []
   /public/{slug}/quote:
     post:
@@ -1223,7 +1242,8 @@ components:
       properties:
         dayOfWeek:
           type: integer
-          minimum: 1
+          description: 0 applies to every day of the week; 1 through 7 are Monday through Sunday.
+          minimum: 0
           maximum: 7
         fromMinute:
           type: integer
