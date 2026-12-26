@@ -37,6 +37,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -332,6 +333,86 @@ class BookingDatabaseTest {
                         .content("[]"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.length()").value(0));
+    }
+
+    @Test
+    void adminCanMoveBookingRecalculatePriceAndRejectStaleVersion() throws Exception {
+        jdbc.update("INSERT INTO business_member(business_id,user_id,role) VALUES (?,?,'OWNER')", business, client);
+        for (int day = 1; day <= 7; day++) {
+            jdbc.update("INSERT INTO room_schedule(business_id,room_id,day_of_week,open_minute,close_minute) VALUES (?,?,?,?,?)",
+                    business, room, day, 0, 1440);
+            jdbc.update("INSERT INTO tariff_rule(business_id,room_id,day_of_week,from_minute,to_minute,min_duration_minutes,price_per_hour) VALUES (?,?,?,?,?,?,?)",
+                    business, room, day, 0, 1440, 0, new BigDecimal("100.00"));
+        }
+        UUID bookingId = insert(start, start.plusHours(1), "CONFIRMED", business, room, client);
+        String url = "/api/v1/businesses/" + business + "/bookings/" + bookingId;
+        String auth = "Bearer " + jwtService.issue(client);
+
+        mockMvc.perform(patch(url)
+                        .header("Authorization", auth)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsString(new BookingController.MoveRequest(room, start.plusHours(2), start.plusHours(4), 0))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("CONFIRMED"))
+                .andExpect(jsonPath("$.version").value(1))
+                .andExpect(jsonPath("$.totalPrice").value(200.00));
+
+        assertEquals(1, jdbc.queryForObject(
+                "SELECT count(*) FROM outbox_event WHERE business_id=? AND type='booking.updated'", Integer.class, business));
+
+        mockMvc.perform(patch(url)
+                        .header("Authorization", auth)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsString(new BookingController.MoveRequest(room, start.plusHours(5), start.plusHours(6), 0))))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.detail").value("Бронь была изменена другим запросом. Обновите список и попробуйте снова."));
+    }
+
+    @Test
+    void adminCanCancelBookingReleaseTimeAndEmitOutboxEvent() throws Exception {
+        jdbc.update("INSERT INTO business_member(business_id,user_id,role) VALUES (?,?,'OWNER')", business, client);
+        jdbc.update("INSERT INTO room_schedule(business_id,room_id,day_of_week,open_minute,close_minute) VALUES (?,?,?,?,?)",
+                business, room, 1, 600, 660);
+        jdbc.update("INSERT INTO tariff_rule(business_id,room_id,day_of_week,from_minute,to_minute,min_duration_minutes,price_per_hour) VALUES (?,?,?,?,?,?,?)",
+                business, room, 1, 600, 660, 0, new BigDecimal("100.00"));
+        UUID bookingId = insert(start, start.plusHours(1), "CONFIRMED", business, room, client);
+
+        mockMvc.perform(post("/api/v1/businesses/" + business + "/bookings/" + bookingId + "/cancel")
+                        .header("Authorization", "Bearer " + jwtService.issue(client)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("CANCELLED"))
+                .andExpect(jsonPath("$.version").value(1));
+
+        assertEquals(1, jdbc.queryForObject(
+                "SELECT count(*) FROM outbox_event WHERE business_id=? AND type='booking.cancelled'", Integer.class, business));
+        insert(start, start.plusHours(1), "CONFIRMED", business, room, UUID.randomUUID());
+    }
+
+    @Test
+    void adminCancelRejectsRepeatedCancellationAndOtherBusinessBooking() throws Exception {
+        jdbc.update("INSERT INTO business_member(business_id,user_id,role) VALUES (?,?,'OWNER')", business, client);
+        UUID bookingId = insert(start, start.plusHours(1), "CONFIRMED", business, room, client);
+        String url = "/api/v1/businesses/" + business + "/bookings/" + bookingId + "/cancel";
+
+        mockMvc.perform(post(url).header("Authorization", "Bearer " + jwtService.issue(client)))
+                .andExpect(status().isOk());
+        mockMvc.perform(post(url).header("Authorization", "Bearer " + jwtService.issue(client)))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.status").value(409))
+                .andExpect(jsonPath("$.detail").value("Бронь уже отменена или завершена."));
+
+        UUID outsider = UUID.randomUUID();
+        mockMvc.perform(post(url).header("Authorization", "Bearer " + jwtService.issue(outsider)))
+                .andExpect(status().isNotFound());
+
+        UUID otherBusiness = UUID.randomUUID();
+        jdbc.update("INSERT INTO business(id,name,slug,timezone) VALUES (?,?,?,?)", otherBusiness, "Other", "other-" + otherBusiness, "Europe/Moscow");
+        UUID otherRoom = UUID.randomUUID();
+        jdbc.update("INSERT INTO room(id,business_id,name,slot_minutes,min_duration_minutes) VALUES (?,?,?,?,?)", otherRoom, otherBusiness, "Other hall", 30, 30);
+        UUID otherBooking = insert(start, start.plusHours(1), "CONFIRMED", otherBusiness, otherRoom, client);
+        mockMvc.perform(post("/api/v1/businesses/" + business + "/bookings/" + otherBooking + "/cancel")
+                        .header("Authorization", "Bearer " + jwtService.issue(client)))
+                .andExpect(status().isNotFound());
     }
 
     @Test

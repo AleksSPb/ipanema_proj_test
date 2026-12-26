@@ -68,15 +68,15 @@ public class BookingController {
     public BookingDto move(@AuthenticationPrincipal UUID userId, @PathVariable UUID bid, @PathVariable UUID id, @RequestBody MoveRequest body) {
         member(bid, userId);
         BookingDto current = getBooking(bid, id);
-        if (current.status().equals("CANCELLED")) throw conflict("Cancelled booking cannot be moved");
-        if (current.version() != body.version()) throw conflict("Booking was changed by another request");
+        if (current.status().equals("CANCELLED")) throw conflict("Отменённую бронь нельзя перенести.");
+        if (current.version() != body.version()) throw conflict("Бронь была изменена другим запросом. Обновите список и попробуйте снова.");
         PriceAndSchedule checked = validateAndQuote(bid, body.roomId(), body.startsAt(), body.endsAt());
         String price = writeJson(checked.quote().breakdown());
         try {
             int changed = jdbc.update("UPDATE booking SET room_id=?,starts_at=?,ends_at=?,total_price=?,price_breakdown=?::jsonb,version=version+1 WHERE business_id=? AND id=? AND version=? AND status='CONFIRMED'",
                     body.roomId(), body.startsAt(), body.endsAt(), checked.quote().total(), price, bid, id, body.version());
-            if (changed == 0) throw conflict("Booking was changed by another request");
-        } catch (DataIntegrityViolationException e) { throw conflict("Room time overlaps another booking"); }
+            if (changed == 0) throw conflict("Бронь была изменена другим запросом. Обновите список и попробуйте снова.");
+        } catch (DataIntegrityViolationException e) { throw conflict("Этот интервал уже занят. Выберите другое время."); }
         BookingDto moved = getBooking(bid, id);
         enqueue(bid, "booking.updated", moved);
         return moved;
@@ -85,7 +85,9 @@ public class BookingController {
     @PostMapping("/businesses/{bid}/bookings/{id}/cancel")
     @Transactional
     public BookingDto cancelAdmin(@AuthenticationPrincipal UUID userId, @PathVariable UUID bid, @PathVariable UUID id) {
-        member(bid, userId); return cancel(bid, id, null);
+        member(bid, userId);
+        getBooking(bid, id);
+        return cancel(bid, id, null);
     }
 
     @GetMapping("/public/{slug}/rooms")
@@ -206,7 +208,7 @@ public class BookingController {
     private BookingDto cancel(UUID bid, UUID id, UUID owner) {
         String sql = "UPDATE booking SET status='CANCELLED',version=version+1 WHERE business_id=? AND id=? AND status='CONFIRMED'" + (owner == null ? "" : " AND client_id=?");
         int changed = owner == null ? jdbc.update(sql, bid, id) : jdbc.update(sql, bid, id, owner);
-        if (changed == 0) throw conflict("Booking is not active");
+        if (changed == 0) throw conflict("Бронь уже отменена или завершена.");
         BookingDto cancelled = getBooking(bid, id);
         enqueue(bid, "booking.cancelled", cancelled);
         return cancelled;

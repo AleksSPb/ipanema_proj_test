@@ -10,8 +10,43 @@ const API = '/api/v1'
 type Business = { id: string; name: string; slug: string; timezone: string }
 type Me = { id: string; phone: string; name: string | null; businesses: Business[] }
 type Room = { id: string; name: string; slotMinutes: number; minDurationMinutes: number; active: boolean }
-type Booking = { id: string; roomId: string; roomName: string; startsAt: string; endsAt: string; status: string; totalPrice: number; client: { name: string; phone: string }; businessName?: string }
+type Booking = { id: string; roomId: string; roomName: string; startsAt: string; endsAt: string; status: string; totalPrice: number; version: number; client: { name: string; phone: string }; businessName?: string }
 type FreeSlot = { startsAt: string; endsAt: string }
+const BOOKING_STATUS: Record<string, string> = { CONFIRMED: 'Подтверждена', CANCELLED: 'Отменена', COMPLETED: 'Завершена' }
+const DURATION_OPTIONS = [[1, '1 час'], [2, '2 часа'], [3, '3 часа'], [4, '4 часа'], [6, '6 часов'], [8, '8 часов'], [12, '12 часов'], [24, '1 сутки'], [48, '2 суток'], [72, '3 суток']] as const
+
+function zonedParts(timezone: string, instant: Date): { date: string; time: string } {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: timezone, year: 'numeric', month: '2-digit', day: '2-digit',
+    hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+  }).formatToParts(instant)
+  const value = (type: string) => parts.find((part) => part.type === type)?.value ?? ''
+  return { date: `${value('year')}-${value('month')}-${value('day')}`, time: `${value('hour')}:${value('minute')}` }
+}
+
+function bookingWindow(timezone: string, startsAt: string, endsAt: string): string {
+  const start = zonedParts(timezone, new Date(startsAt))
+  const end = zonedParts(timezone, new Date(endsAt))
+  return `${start.date} ${start.time} — ${end.date === start.date ? end.time : `${end.date} ${end.time}`}`
+}
+
+function zonedOffsetDateTime(timezone: string, date: string, time: string): string {
+  const [year, month, day] = date.split('-').map(Number)
+  const [hour, minute] = time.split(':').map(Number)
+  const desired = Date.UTC(year, month - 1, day, hour, minute)
+  let instant = desired
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const current = zonedParts(timezone, new Date(instant))
+    const [cy, cm, cd] = current.date.split('-').map(Number)
+    const [ch, cmin] = current.time.split(':').map(Number)
+    instant += desired - Date.UTC(cy, cm - 1, cd, ch, cmin)
+  }
+  const offsetMinutes = Math.round((desired - instant) / 60000)
+  const sign = offsetMinutes < 0 ? '-' : '+'
+  const abs = Math.abs(offsetMinutes)
+  const offset = `${sign}${String(Math.floor(abs / 60)).padStart(2, '0')}:${String(abs % 60).padStart(2, '0')}`
+  return `${date}T${time}:00${offset}`
+}
 
 function calendarEventsFor(bookings: Booking[]): Array<Event & { resource?: Booking }> {
   return bookings.flatMap((booking) => {
@@ -70,6 +105,9 @@ function endpointErrorMessage(path: string, method: string, status: number): str
     : 'Сессия завершилась. Войдите в аккаунт и повторите действие.'
   if (status === 409 && path.includes('/public/') && path.endsWith('/bookings'))
     return 'Этот интервал только что заняли. Обновите свободное время и выберите другой слот.'
+  if (status === 409 && path.endsWith('/cancel')) return 'Бронь уже отменена или завершена.'
+  if (status === 404 && path.endsWith('/cancel')) return 'Бронь не найдена.'
+  if (status === 409 && method === 'PATCH') return 'Бронь была изменена другим запросом или выбранное время уже занято. Обновите список и попробуйте снова.'
   if (status === 422 && (path.endsWith('/quote') || path.endsWith('/bookings')))
     return 'Выбранная длительность не помещается в расписание или для части времени нет тарифа. Выберите другой слот или длительность.'
   if (path.includes('/availability')) return 'Не удалось загрузить свободное время. Попробуйте выбрать другую дату или обновите страницу.'
@@ -132,23 +170,69 @@ function AdminHome({ me, onError, error }: { me: Me; onError: (message: string) 
   const [timezone, setTimezone] = useState('Europe/Moscow')
   const [rooms, setRooms] = useState<Room[]>([])
   const [roomName, setRoomName] = useState('')
-  const [calendarEvents, setCalendarEvents] = useState<Array<Event & { resource?: Booking }>>([])
+  const [bookings, setBookings] = useState<Booking[]>([])
+  const [selectedBookingId, setSelectedBookingId] = useState('')
+  const [moving, setMoving] = useState<Booking | null>(null)
+  const [moveRoomId, setMoveRoomId] = useState('')
+  const [moveDate, setMoveDate] = useState('')
+  const [moveStart, setMoveStart] = useState('')
+  const [moveDuration, setMoveDuration] = useState(1)
+  const [savingMove, setSavingMove] = useState(false)
   const [calendarDate, setCalendarDate] = useState(() => new Date())
   const [calendarView, setCalendarView] = useState<View>('week')
   const [busy, setBusy] = useState(false)
-  const navigate = useNavigate()
   const load = useCallback(async () => {
     if (!business) return
     try {
-      const [roomList, bookings] = await Promise.all([
+      const [roomList, bookingList] = await Promise.all([
         request<Room[]>(`/businesses/${business.id}/rooms`),
         request<Booking[]>(`/businesses/${business.id}/bookings?from=${encodeURIComponent(new Date().toISOString())}&to=${encodeURIComponent(new Date(Date.now() + 30 * 86400000).toISOString())}`),
       ])
       setRooms(roomList)
-      setCalendarEvents(calendarEventsFor(bookings))
+      setBookings(bookingList)
     } catch (err) { onError(err instanceof Error ? err.message : 'Не удалось загрузить данные') }
   }, [business, onError])
   useEffect(() => { void load() }, [load])
+  const cancelBooking = async (id: string) => {
+    if (!business) return
+    try {
+      await request(`/businesses/${business.id}/bookings/${id}/cancel`, 'POST')
+      onError('')
+      setMoving(null)
+      await load()
+    } catch (err) { onError(err instanceof Error ? err.message : 'Не удалось отменить бронь.') }
+  }
+  const startMove = (booking: Booking) => {
+    if (!business) return
+    const start = zonedParts(business.timezone, new Date(booking.startsAt))
+    const end = zonedParts(business.timezone, new Date(booking.endsAt))
+    const minutes = (end.date === start.date ? 0 : 1440)
+      + (Date.parse(`1970-01-01T${end.time}:00Z`) - Date.parse(`1970-01-01T${start.time}:00Z`)) / 60000
+    setMoveRoomId(booking.roomId)
+    setMoveDate(start.date)
+    setMoveStart(start.time)
+    setMoveDuration(Math.max(1, Math.round(minutes / 60)))
+    setSelectedBookingId(booking.id)
+    setMoving(booking)
+    onError('')
+  }
+  const saveMove = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!business || !moving || !moveDate || !moveStart) return
+    setSavingMove(true)
+    try {
+      const startsAt = zonedOffsetDateTime(business.timezone, moveDate, moveStart)
+      const end = zonedParts(business.timezone, new Date(new Date(startsAt).getTime() + moveDuration * 3600000))
+      const endsAt = zonedOffsetDateTime(business.timezone, end.date, end.time)
+      await request(`/businesses/${business.id}/bookings/${moving.id}`, 'PATCH', {
+        roomId: moveRoomId, startsAt, endsAt, version: moving.version,
+      })
+      onError('')
+      setMoving(null)
+      await load()
+    } catch (err) { onError(err instanceof Error ? err.message : 'Не удалось перенести бронь.') }
+    finally { setSavingMove(false) }
+  }
 
   const createBusiness = async (e: React.FormEvent) => {
     e.preventDefault(); setBusy(true)
@@ -176,7 +260,30 @@ function AdminHome({ me, onError, error }: { me: Me; onError: (message: string) 
             <button>Создать зал</button>
           </form>
         </section>
-        <section className="card calendar-card"><h2>Бронирования</h2><Calendar localizer={localizer} culture="ru" events={calendarEvents} startAccessor="start" endAccessor="end" tooltipAccessor={() => ''} eventPropGetter={(event) => ({ style: { backgroundColor: roomColor(event.resource?.roomId ?? ''), borderColor: roomColor(event.resource?.roomId ?? ''), color: '#fff' } })} style={{ height: 620 }} views={['month', 'week', 'day', 'agenda']} date={calendarDate} view={calendarView} onNavigate={setCalendarDate} onView={setCalendarView} showMultiDayTimes components={{ event: ({ title }) => <span className="calendar-event-title" title={title}>{title}</span> }} formats={{ timeGutterFormat: (date) => format(date, 'HH:mm'), agendaTimeFormat: (date) => format(date, 'HH:mm'), eventTimeRangeFormat: () => '', eventTimeRangeStartFormat: () => '', eventTimeRangeEndFormat: () => '', agendaTimeRangeFormat: ({ start, end }) => `${format(start, 'HH:mm')} – ${format(end, 'HH:mm')}` }} messages={{ today: 'Сегодня', previous: 'Назад', next: 'Вперёд', month: 'Месяц', week: 'Неделя', day: 'День', agenda: 'Список', date: 'Дата', time: 'Время', event: 'Бронь', noEventsInRange: 'Нет броней' }} />
+        <section className="card calendar-card"><h2>Бронирования</h2><Calendar localizer={localizer} culture="ru" events={calendarEventsFor(bookings)} startAccessor="start" endAccessor="end" tooltipAccessor={() => ''} eventPropGetter={(event) => ({ style: { backgroundColor: roomColor(event.resource?.roomId ?? ''), borderColor: roomColor(event.resource?.roomId ?? ''), color: '#fff' } })} style={{ height: 620 }} views={['month', 'week', 'day', 'agenda']} date={calendarDate} view={calendarView} onNavigate={setCalendarDate} onView={setCalendarView} onSelectEvent={(event) => setSelectedBookingId(event.resource?.id ?? '')} showMultiDayTimes components={{ event: ({ title }) => <span className="calendar-event-title" title={title}>{title}</span> }} formats={{ timeGutterFormat: (date) => format(date, 'HH:mm'), agendaTimeFormat: (date) => format(date, 'HH:mm'), eventTimeRangeFormat: () => '', eventTimeRangeStartFormat: () => '', eventTimeRangeEndFormat: () => '', agendaTimeRangeFormat: ({ start, end }) => `${format(start, 'HH:mm')} – ${format(end, 'HH:mm')}` }} messages={{ today: 'Сегодня', previous: 'Назад', next: 'Вперёд', month: 'Месяц', week: 'Неделя', day: 'День', agenda: 'Список', date: 'Дата', time: 'Время', event: 'Бронь', noEventsInRange: 'Нет броней' }} />
+          <h3>Ближайшие 30 дней</h3>
+          {bookings.map((booking) => <div key={booking.id}>
+            <article className={`booking-row${selectedBookingId === booking.id ? ' selected-booking' : ''}`}>
+              <div><strong>{booking.roomName} · {booking.client.name || booking.client.phone}</strong>
+                <p>{bookingWindow(business.timezone, booking.startsAt, booking.endsAt)}</p>
+                <small>{BOOKING_STATUS[booking.status] ?? booking.status} · {booking.totalPrice} ₽</small>
+              </div>
+              {booking.status === 'CONFIRMED' && <div className="row">
+                <button className="secondary" onClick={() => startMove(booking)}>Перенести</button>
+                <button className="secondary" onClick={() => void cancelBooking(booking.id)}>Отменить</button>
+              </div>}
+            </article>
+            {moving?.id === booking.id && <form className="stack move-form" onSubmit={saveMove}>
+              <div className="row"><label>Зал<select value={moveRoomId} onChange={(e) => setMoveRoomId(e.target.value)}>{rooms.map((room) => <option key={room.id} value={room.id}>{room.name}</option>)}</select></label></div>
+              <div className="row">
+                <label>Дата<input type="date" value={moveDate} onChange={(e) => setMoveDate(e.target.value)} required /></label>
+                <label>Начало<input type="time" value={moveStart} onChange={(e) => setMoveStart(e.target.value)} required /></label>
+                <label>Длительность, ч<input type="number" min="1" max="72" value={moveDuration} onChange={(e) => setMoveDuration(Number(e.target.value))} required /></label>
+              </div>
+              <div className="row"><button disabled={savingMove}>Сохранить перенос</button><button type="button" className="secondary" onClick={() => setMoving(null)}>Отмена</button></div>
+            </form>}
+          </div>)}
+          {bookings.length === 0 && <p className="muted">Броней на ближайшие 30 дней нет.</p>}
         </section>
       </div>
     </> : <main className="narrow card"><h1>Создайте бизнес</h1><form onSubmit={createBusiness} className="stack"><label>Название<input value={name} onChange={(e) => setName(e.target.value)} required /></label><label>Ссылка<input value={slug} onChange={(e) => setSlug(e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, '-'))} placeholder="studio-center" required /></label><label>Часовой пояс<input value={timezone} onChange={(e) => setTimezone(e.target.value)} required /></label><button disabled={busy}>Создать</button></form><ErrorBanner message={error} /></main>}
@@ -224,7 +331,7 @@ function PublicPage({ me, onError, error }: { me: Me | null; onError: (message: 
     <p className="eyebrow">Онлайн-запись</p><h1>{businessName || 'Загрузка…'}</h1>
     <label>Зал<select value={roomId} onChange={(e) => { setRoomId(e.target.value); setSelected(null) }}>{rooms.map((room) => <option key={room.id} value={room.id}>{room.name}</option>)}</select></label>
     <label>Дата<input type="date" value={date} min={new Date().toISOString().slice(0, 10)} onChange={(e) => { setDate(e.target.value); setSelected(null) }} /></label>
-    <label>Длительность<select value={durationHours} onChange={(e) => { setDurationHours(Number(e.target.value)); setSelected(null); setQuote(null); onError('') }}>{[[1, '1 час'], [2, '2 часа'], [3, '3 часа'], [4, '4 часа'], [6, '6 часов'], [8, '8 часов'], [12, '12 часов'], [24, '1 сутки'], [48, '2 суток'], [72, '3 суток']].map(([value, text]) => <option key={value} value={value}>{text}</option>)}</select></label>
+    <label>Длительность<select value={durationHours} onChange={(e) => { setDurationHours(Number(e.target.value)); setSelected(null); setQuote(null); onError('') }}>{DURATION_OPTIONS.map(([value, text]) => <option key={value} value={value}>{text}</option>)}</select></label>
     <h2>Свободное время на эту длительность</h2><div className="slot-grid">{free.map((slot) => <button key={slot.startsAt} className={selected?.startsAt === slot.startsAt ? 'selected' : 'secondary'} onClick={() => setSelected(slot)}>{new Date(slot.startsAt).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })}</button>)}{free.length === 0 && <p className="muted">{error || 'Нет свободных интервалов на выбранную длительность.'}</p>}</div>
     {selected && <form className="stack booking-form" onSubmit={book}><p className="muted">{new Date(selected.startsAt).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })}–{new Date(selected.endsAt).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })}</p><p className="price-total">{quote === null ? 'Проверяю расписание и тариф…' : `Стоимость: ${quote} ₽`}</p><label>Имя<input value={name} onChange={(e) => setName(e.target.value)} required /></label><button disabled={quote === null}>Подтвердить бронь</button></form>}
     {done && <p className="success">Бронь создана. Она доступна в разделе «Мои брони».</p>}<ErrorBanner message={error} />
@@ -233,10 +340,13 @@ function PublicPage({ me, onError, error }: { me: Me | null; onError: (message: 
 
 function MyBookings({ me, onError, error }: { me: Me; onError: (message: string) => void; error: string }) {
   const [bookings, setBookings] = useState<Array<Booking & { businessName: string }>>([])
-  const load = useCallback(async () => { try { setBookings(await request('/me/bookings')) } catch (err) { onError(String(err)) } }, [onError])
+  const load = useCallback(async () => { try { setBookings(await request('/me/bookings')); onError('') } catch (err) { onError(err instanceof Error ? err.message : 'Не удалось загрузить брони.') } }, [onError])
   useEffect(() => { void load() }, [load])
-  const cancel = async (id: string) => { try { await request(`/me/bookings/${id}/cancel`, 'POST'); await load() } catch (err) { onError(String(err)) } }
-  return <main className="page"><header className="topbar"><Link to="/">← К управлению</Link><span>{me.phone}</span></header><section className="card"><h1>Мои брони</h1><ErrorBanner message={error} />{bookings.map((booking) => <article className="booking-row" key={booking.id}><div><strong>{booking.businessName} · {booking.roomName}</strong><p>{new Date(booking.startsAt).toLocaleString('ru-RU')} — {new Date(booking.endsAt).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })}</p><small>{booking.status} · {booking.totalPrice} ₽</small></div>{booking.status === 'CONFIRMED' && <button className="secondary" onClick={() => void cancel(booking.id)}>Отменить</button>}</article>)}{bookings.length === 0 && <p className="muted">Пока нет броней.</p>}</section></main>
+  const cancel = async (id: string) => {
+    try { await request(`/me/bookings/${id}/cancel`, 'POST'); onError(''); await load() }
+    catch (err) { onError(err instanceof Error ? err.message : 'Не удалось отменить бронь.') }
+  }
+  return <main className="page"><header className="topbar"><Link to="/">← К управлению</Link><span>{me.phone}</span></header><section className="card"><h1>Мои брони</h1><ErrorBanner message={error} />{bookings.map((booking) => <article className="booking-row" key={booking.id}><div><strong>{booking.businessName} · {booking.roomName}</strong><p>{new Date(booking.startsAt).toLocaleString('ru-RU')} — {new Date(booking.endsAt).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })}</p><small>{BOOKING_STATUS[booking.status] ?? booking.status} · {booking.totalPrice} ₽</small></div>{booking.status === 'CONFIRMED' && <button className="secondary" onClick={() => void cancel(booking.id)}>Отменить</button>}</article>)}{bookings.length === 0 && <p className="muted">Пока нет броней.</p>}</section></main>
 }
 
 function ErrorBanner({ message }: { message: string }) { return message ? <p className="error">{message}</p> : null }
