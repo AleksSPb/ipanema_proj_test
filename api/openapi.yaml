@@ -1,0 +1,1555 @@
+openapi: 3.1.0
+info:
+  title: Booking API
+  version: 0.1.0
+  description: 'X-Signature: HMAC-SHA256 от "timestamp.body"'
+servers:
+- url: /api/v1
+security:
+- bearer: []
+paths:
+  /auth/code:
+    post:
+      operationId: requestCode
+      tags:
+      - auth
+      responses:
+        '204':
+          description: OK
+        '400':
+          description: Ошибка
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PhoneRequest'
+      security: []
+  /auth/verify:
+    post:
+      operationId: verifyCode
+      tags:
+      - auth
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Token'
+        '400':
+          description: Ошибка
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '401':
+          description: Ошибка
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/VerifyRequest'
+      security: []
+  /me:
+    get:
+      operationId: getMe
+      tags:
+      - auth
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Me'
+        '401':
+          description: Ошибка
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+  /businesses:
+    post:
+      operationId: createBusiness
+      tags:
+      - admin
+      responses:
+        '201':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Business'
+        '400':
+          description: Ошибка
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '401':
+          description: Ошибка
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '409':
+          description: Ошибка
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BusinessCreate'
+  /businesses/{bid}/rooms:
+    get:
+      operationId: listRooms
+      tags:
+      - admin
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Room'
+        '401':
+          description: Ошибка
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '403':
+          description: Ошибка
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '404':
+          description: Ошибка
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+      parameters:
+      - name: bid
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    post:
+      operationId: createRoom
+      tags:
+      - admin
+      responses:
+        '201':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Room'
+        '400':
+          description: Ошибка
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '401':
+          description: Ошибка
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '403':
+          description: Ошибка
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '404':
+          description: Ошибка
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+      parameters:
+      - name: bid
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RoomCreate'
+  /businesses/{bid}/rooms/{id}:
+    put:
+      operationId: updateRoom
+      tags:
+      - admin
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Room'
+        '400':
+          description: Ошибка
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '401':
+          description: Ошибка
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '403':
+          description: Ошибка
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '404':
+          description: Ошибка
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+      parameters:
+      - name: bid
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RoomUpdate'
+  /businesses/{bid}/rooms/{id}/schedule:
+    get:
+      operationId: getSchedule
+      tags:
+      - admin
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/ScheduleInterval'
+        '401':
+          description: Ошибка
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '403':
+          description: Ошибка
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '404':
+          description: Ошибка
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+      parameters:
+      - name: bid
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    put:
+      operationId: replaceSchedule
+      tags:
+      - admin
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/ScheduleInterval'
+        '400':
+          description: Ошибка
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '422':
+          description: Ошибка
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '401':
+          description: Ошибка
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '403':
+          description: Ошибка
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '404':
+          description: Ошибка
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+      parameters:
+      - name: bid
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: array
+              items:
+                $ref: '#/components/schemas/ScheduleInterval'
+  /businesses/{bid}/rooms/{id}/tariffs:
+    get:
+      operationId: getTariffs
+      tags:
+      - admin
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/TariffRule'
+        '401':
+          description: Ошибка
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '403':
+          description: Ошибка
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '404':
+          description: Ошибка
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+      parameters:
+      - name: bid
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    put:
+      operationId: replaceTariffs
+      tags:
+      - admin
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/TariffRule'
+        '400':
+          description: Ошибка
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '422':
+          description: Ошибка
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '401':
+          description: Ошибка
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '403':
+          description: Ошибка
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '404':
+          description: Ошибка
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+      parameters:
+      - name: bid
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: array
+              items:
+                $ref: '#/components/schemas/TariffRule'
+  /businesses/{bid}/bookings:
+    get:
+      operationId: listBookings
+      tags:
+      - admin
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Booking'
+        '401':
+          description: Ошибка
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '403':
+          description: Ошибка
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '404':
+          description: Ошибка
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+      parameters:
+      - name: bid
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: from
+        in: query
+        required: true
+        schema:
+          type: string
+          format: date-time
+      - name: to
+        in: query
+        required: true
+        schema:
+          type: string
+          format: date-time
+    post:
+      operationId: createBooking
+      tags:
+      - admin
+      responses:
+        '201':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Booking'
+        '400':
+          description: Ошибка
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '409':
+          description: Ошибка
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '422':
+          description: Ошибка
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '401':
+          description: Ошибка
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '403':
+          description: Ошибка
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '404':
+          description: Ошибка
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+      parameters:
+      - name: bid
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdminBookingCreate'
+  /businesses/{bid}/bookings/{id}:
+    patch:
+      operationId: moveBooking
+      tags:
+      - admin
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Booking'
+        '400':
+          description: Ошибка
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '409':
+          description: Ошибка
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '422':
+          description: Ошибка
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '401':
+          description: Ошибка
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '403':
+          description: Ошибка
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '404':
+          description: Ошибка
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+      parameters:
+      - name: bid
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BookingMove'
+  /businesses/{bid}/bookings/{id}/cancel:
+    post:
+      operationId: cancelBooking
+      tags:
+      - admin
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Booking'
+        '409':
+          description: Ошибка
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '401':
+          description: Ошибка
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '403':
+          description: Ошибка
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '404':
+          description: Ошибка
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+      parameters:
+      - name: bid
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+  /businesses/{bid}/webhook:
+    put:
+      operationId: setWebhook
+      tags:
+      - admin
+      responses:
+        '204':
+          description: OK
+        '400':
+          description: Ошибка
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '401':
+          description: Ошибка
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '403':
+          description: Ошибка
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '404':
+          description: Ошибка
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+      parameters:
+      - name: bid
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/WebhookConfig'
+  /public/{slug}/rooms:
+    get:
+      operationId: publicRooms
+      tags:
+      - public
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PublicRooms'
+        '404':
+          description: Ошибка
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+      parameters:
+      - name: slug
+        in: path
+        required: true
+        schema:
+          type: string
+      security: []
+  /public/{slug}/rooms/{id}/availability:
+    get:
+      operationId: availability
+      tags:
+      - public
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Availability'
+        '400':
+          description: Ошибка
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '404':
+          description: Ошибка
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+      parameters:
+      - name: slug
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: date
+        in: query
+        required: true
+        schema:
+          type: string
+          format: date
+      security: []
+  /public/{slug}/quote:
+    post:
+      operationId: quote
+      tags:
+      - public
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Quote'
+        '400':
+          description: Ошибка
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '404':
+          description: Ошибка
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '422':
+          description: Ошибка
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+      parameters:
+      - name: slug
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SlotRequest'
+      security: []
+  /public/{slug}/bookings:
+    post:
+      operationId: bookAsClient
+      tags:
+      - public
+      responses:
+        '201':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Booking'
+        '400':
+          description: Ошибка
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '401':
+          description: Ошибка
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '404':
+          description: Ошибка
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '409':
+          description: Ошибка
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '422':
+          description: Ошибка
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+      parameters:
+      - name: slug
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ClientBookingCreate'
+  /me/bookings:
+    get:
+      operationId: myBookings
+      tags:
+      - client
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/MyBooking'
+        '401':
+          description: Ошибка
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+  /me/bookings/{id}/cancel:
+    post:
+      operationId: cancelMyBooking
+      tags:
+      - client
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Booking'
+        '401':
+          description: Ошибка
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '404':
+          description: Ошибка
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '409':
+          description: Ошибка
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+  /integration/{bid}/webhooks:
+    post:
+      operationId: receiveWebhook
+      tags:
+      - integration
+      responses:
+        '200':
+          description: OK
+        '400':
+          description: Ошибка
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '401':
+          description: Ошибка
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '404':
+          description: Ошибка
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '409':
+          description: Ошибка
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+      parameters:
+      - name: bid
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: X-Timestamp
+        in: header
+        required: true
+        schema:
+          type: string
+      - name: X-Signature
+        in: header
+        required: true
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/IncomingEvent'
+      security: []
+webhooks:
+  bookingEvent:
+    post:
+      parameters:
+      - name: X-Timestamp
+        in: header
+        required: true
+        schema:
+          type: string
+      - name: X-Signature
+        in: header
+        required: true
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/OutgoingEvent'
+      responses:
+        '200':
+          description: Принято
+components:
+  securitySchemes:
+    bearer:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  schemas:
+    PhoneRequest:
+      type: object
+      required:
+      - phone
+      properties:
+        phone:
+          type: string
+          pattern: ^\+[0-9]{10,15}$
+    VerifyRequest:
+      type: object
+      required:
+      - phone
+      - code
+      properties:
+        phone:
+          type: string
+        code:
+          type: string
+          example: '0000'
+    Token:
+      type: object
+      required:
+      - token
+      properties:
+        token:
+          type: string
+    BusinessCreate:
+      type: object
+      required:
+      - name
+      - slug
+      - timezone
+      properties:
+        name:
+          type: string
+        slug:
+          type: string
+          pattern: ^[a-z0-9-]+$
+        timezone:
+          type: string
+          example: Europe/Moscow
+    Business:
+      type: object
+      required:
+      - id
+      - name
+      - slug
+      - timezone
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        slug:
+          type: string
+        timezone:
+          type: string
+    Me:
+      type: object
+      required:
+      - id
+      - phone
+      - name
+      - businesses
+      properties:
+        id:
+          type: string
+          format: uuid
+        phone:
+          type: string
+        name:
+          type:
+          - string
+          - 'null'
+        businesses:
+          type: array
+          items:
+            $ref: '#/components/schemas/Business'
+    RoomCreate:
+      type: object
+      required:
+      - name
+      - slotMinutes
+      - minDurationMinutes
+      properties:
+        name:
+          type: string
+        slotMinutes:
+          type: integer
+          minimum: 1
+        minDurationMinutes:
+          type: integer
+          minimum: 1
+    RoomUpdate:
+      type: object
+      required:
+      - name
+      - slotMinutes
+      - minDurationMinutes
+      - active
+      properties:
+        name:
+          type: string
+        slotMinutes:
+          type: integer
+          minimum: 1
+        minDurationMinutes:
+          type: integer
+          minimum: 1
+        active:
+          type: boolean
+    Room:
+      type: object
+      required:
+      - id
+      - name
+      - slotMinutes
+      - minDurationMinutes
+      - active
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        slotMinutes:
+          type: integer
+          minimum: 1
+        minDurationMinutes:
+          type: integer
+          minimum: 1
+        active:
+          type: boolean
+    ScheduleInterval:
+      type: object
+      required:
+      - dayOfWeek
+      - openMinute
+      - closeMinute
+      properties:
+        dayOfWeek:
+          type: integer
+          minimum: 1
+          maximum: 7
+        openMinute:
+          type: integer
+          minimum: 0
+          maximum: 1440
+        closeMinute:
+          type: integer
+          minimum: 0
+          maximum: 1440
+    TariffRule:
+      type: object
+      required:
+      - dayOfWeek
+      - fromMinute
+      - toMinute
+      - minDurationMinutes
+      - pricePerHour
+      properties:
+        dayOfWeek:
+          type: integer
+          minimum: 1
+          maximum: 7
+        fromMinute:
+          type: integer
+          minimum: 0
+          maximum: 1440
+        toMinute:
+          type: integer
+          minimum: 0
+          maximum: 1440
+        minDurationMinutes:
+          type: integer
+          minimum: 0
+        pricePerHour:
+          type: number
+          minimum: 0
+    PriceLine:
+      type: object
+      required:
+      - from
+      - to
+      - pricePerHour
+      - amount
+      properties:
+        from:
+          type: string
+          format: date-time
+        to:
+          type: string
+          format: date-time
+        pricePerHour:
+          type: number
+        amount:
+          type: number
+    Quote:
+      type: object
+      required:
+      - total
+      - breakdown
+      properties:
+        total:
+          type: number
+        breakdown:
+          type: array
+          items:
+            $ref: '#/components/schemas/PriceLine'
+    Client:
+      type: object
+      required:
+      - name
+      - phone
+      properties:
+        name:
+          type:
+          - string
+          - 'null'
+        phone:
+          type: string
+    Booking:
+      type: object
+      required:
+      - id
+      - roomId
+      - roomName
+      - startsAt
+      - endsAt
+      - status
+      - totalPrice
+      - version
+      - client
+      - breakdown
+      properties:
+        id:
+          type: string
+          format: uuid
+        roomId:
+          type: string
+          format: uuid
+        roomName:
+          type: string
+        startsAt:
+          type: string
+          format: date-time
+        endsAt:
+          type: string
+          format: date-time
+        status:
+          type: string
+          enum:
+          - CONFIRMED
+          - CANCELLED
+          - COMPLETED
+        totalPrice:
+          type: number
+        version:
+          type: integer
+        client:
+          $ref: '#/components/schemas/Client'
+        breakdown:
+          type: array
+          items:
+            $ref: '#/components/schemas/PriceLine'
+    MyBooking:
+      allOf:
+      - $ref: '#/components/schemas/Booking'
+      - type: object
+        required:
+        - businessName
+        properties:
+          businessName:
+            type: string
+    AdminBookingCreate:
+      type: object
+      required:
+      - roomId
+      - startsAt
+      - endsAt
+      - phone
+      - name
+      properties:
+        roomId:
+          type: string
+          format: uuid
+        startsAt:
+          type: string
+          format: date-time
+        endsAt:
+          type: string
+          format: date-time
+        phone:
+          type: string
+        name:
+          type: string
+    BookingMove:
+      type: object
+      required:
+      - roomId
+      - startsAt
+      - endsAt
+      - version
+      properties:
+        roomId:
+          type: string
+          format: uuid
+        startsAt:
+          type: string
+          format: date-time
+        endsAt:
+          type: string
+          format: date-time
+        version:
+          type: integer
+    SlotRequest:
+      type: object
+      required:
+      - roomId
+      - startsAt
+      - endsAt
+      properties:
+        roomId:
+          type: string
+          format: uuid
+        startsAt:
+          type: string
+          format: date-time
+        endsAt:
+          type: string
+          format: date-time
+    ClientBookingCreate:
+      type: object
+      required:
+      - roomId
+      - startsAt
+      - endsAt
+      - name
+      properties:
+        roomId:
+          type: string
+          format: uuid
+        startsAt:
+          type: string
+          format: date-time
+        endsAt:
+          type: string
+          format: date-time
+        name:
+          type: string
+    PublicRooms:
+      type: object
+      required:
+      - business
+      - rooms
+      properties:
+        business:
+          type: object
+          required:
+          - name
+          - timezone
+          properties:
+            name:
+              type: string
+            timezone:
+              type: string
+        rooms:
+          type: array
+          items:
+            $ref: '#/components/schemas/Room'
+    Availability:
+      type: object
+      required:
+      - date
+      - free
+      properties:
+        date:
+          type: string
+          format: date
+        free:
+          type: array
+          items:
+            type: object
+            required:
+            - startsAt
+            - endsAt
+            properties:
+              startsAt:
+                type: string
+                format: date-time
+              endsAt:
+                type: string
+                format: date-time
+    WebhookConfig:
+      type: object
+      required:
+      - url
+      - secret
+      properties:
+        url:
+          type: string
+          format: uri
+        secret:
+          type: string
+    IncomingEvent:
+      type: object
+      required:
+      - eventId
+      - type
+      - bookingId
+      properties:
+        eventId:
+          type: string
+        type:
+          type: string
+          enum:
+          - booking.status_changed
+          - booking.cancelled
+        bookingId:
+          type: string
+          format: uuid
+        status:
+          type: string
+          enum:
+          - COMPLETED
+          - CANCELLED
+    OutgoingEvent:
+      type: object
+      required:
+      - eventId
+      - type
+      - occurredAt
+      - booking
+      properties:
+        eventId:
+          type: string
+          format: uuid
+        type:
+          type: string
+          enum:
+          - booking.created
+          - booking.updated
+          - booking.cancelled
+        occurredAt:
+          type: string
+          format: date-time
+        booking:
+          type: object
+          required:
+          - id
+          - version
+          - roomId
+          - status
+          - startsAt
+          - endsAt
+          - totalPrice
+          properties:
+            id:
+              type: string
+              format: uuid
+            version:
+              type: integer
+            roomId:
+              type: string
+              format: uuid
+            status:
+              type: string
+              enum:
+              - CONFIRMED
+              - CANCELLED
+              - COMPLETED
+            startsAt:
+              type: string
+              format: date-time
+            endsAt:
+              type: string
+              format: date-time
+            totalPrice:
+              type: number
+    Problem:
+      type: object
+      required:
+      - title
+      - status
+      properties:
+        type:
+          type: string
+        title:
+          type: string
+        status:
+          type: integer
+        detail:
+          type: string

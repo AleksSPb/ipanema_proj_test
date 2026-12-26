@@ -1,0 +1,17 @@
+spring:
+  datasource:
+    url: jdbc:postgresql://localhost:5432/booking
+    username: booking
+    password: booking   # только для локального запуска
+  jpa:
+    hibernate:
+      ddl-auto: validate
+    open-in-view: false
+  liquibase:
+    change-log: classpath:db/changelog/db.changelog-master.yaml
+app:
+  auth:
+    test-mode: ${APP_AUTH_TEST_MODE:true}
+    test-code: ${APP_AUTH_TEST_CODE:0000}
+    jwt-secret: ${APP_JWT_SECRET:local-development-secret-change-before-deploying-32-bytes-minimum}
+    token-ttl: ${APP_JWT_TTL:PT12H}

@@ -1,0 +1,7 @@
+databaseChangeLog:
+  - include: {file: changes/001-identity-tenant.sql, relativeToChangelogFile: true}
+  - include: {file: changes/002-resource-pricing.sql, relativeToChangelogFile: true}
+  - include: {file: changes/003-booking.sql, relativeToChangelogFile: true}
+  - include: {file: changes/004-integration.sql, relativeToChangelogFile: true}
+  - include: {file: changes/005-outbox-claim.sql, relativeToChangelogFile: true}
+  - include: {file: changes/006-idempotency-fingerprint.sql, relativeToChangelogFile: true}
