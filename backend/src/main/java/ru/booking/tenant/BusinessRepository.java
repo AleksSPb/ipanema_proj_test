@@ -36,6 +36,14 @@ public class BusinessRepository {
         jdbc.update("INSERT INTO business_member(business_id,user_id,role) VALUES (?,?,'OWNER')", businessId, userId);
     }
 
+    public String timezoneById(UUID businessId) {
+        return jdbc.queryForObject("SELECT timezone FROM business WHERE id=?", String.class, businessId);
+    }
+
+    public String nameById(UUID businessId) {
+        return jdbc.queryForObject("SELECT name FROM business WHERE id=?", String.class, businessId);
+    }
+
     public boolean isMember(UUID businessId, UUID userId) {
         Integer count = jdbc.queryForObject("SELECT count(*) FROM business_member WHERE business_id=? AND user_id=?",
                 Integer.class, businessId, userId);

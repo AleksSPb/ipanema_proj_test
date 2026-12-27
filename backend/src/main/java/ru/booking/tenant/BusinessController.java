@@ -28,6 +28,4 @@ public class BusinessController {
     public static void requireMember(JdbcTemplate jdbc, UUID businessId, UUID userId) {
         BusinessRepository.requireMember(jdbc, businessId, userId);
     }
-
-    public record BusinessCreate(String name, String slug, String timezone) {}
 }

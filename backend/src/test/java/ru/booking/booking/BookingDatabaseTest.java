@@ -425,7 +425,7 @@ class BookingDatabaseTest {
         mockMvc.perform(post("/api/v1/businesses")
                         .header("Authorization", "Bearer " + jwtService.issue(client))
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content(json.writeValueAsString(new ru.booking.tenant.BusinessController.BusinessCreate(
+                        .content(json.writeValueAsString(new ru.booking.tenant.BusinessCreate(
                                 "Demo", slug, "Europe/Moscow"))))
                 .andExpect(status().isCreated());
 

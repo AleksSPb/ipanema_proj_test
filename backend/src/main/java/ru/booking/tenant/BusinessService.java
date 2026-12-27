@@ -33,7 +33,7 @@ public class BusinessService {
     }
 
     @Transactional
-    public BusinessDto create(UUID userId, BusinessController.BusinessCreate request) {
+    public BusinessDto create(UUID userId, BusinessCreate request) {
         if (request.name() == null || request.name().isBlank() || request.slug() == null
                 || !request.slug().matches("[a-z0-9-]+") || request.timezone() == null) {
             throw ApiErrors.bad("Invalid business fields");
@@ -58,5 +58,13 @@ public class BusinessService {
 
     public Business bySlug(String slug) {
         return businesses.findBySlug(slug).orElseThrow(() -> ApiErrors.notFound("Business not found"));
+    }
+
+    public String timezoneById(UUID businessId) {
+        return businesses.timezoneById(businessId);
+    }
+
+    public String nameById(UUID businessId) {
+        return businesses.nameById(businessId);
     }
 }
