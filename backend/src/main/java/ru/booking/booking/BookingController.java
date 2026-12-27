@@ -1,5 +1,7 @@
 package ru.booking.booking;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -37,6 +39,7 @@ import java.util.UUID;
 @RestController
 @RequestMapping("/api/v1")
 public class BookingController {
+    private static final Logger log = LoggerFactory.getLogger(BookingController.class);
     private final JdbcTemplate jdbc;
     private final ObjectMapper json;
     private final PricingService pricing = new PricingService();
@@ -79,6 +82,8 @@ public class BookingController {
         } catch (DataIntegrityViolationException e) { throw conflict("Этот интервал уже занят. Выберите другое время."); }
         BookingDto moved = getBooking(bid, id);
         enqueue(bid, "booking.updated", moved);
+        log.info("booking.updated business={} booking={} room={} {}..{} price={} version={}",
+                bid, id, moved.roomId(), moved.startsAt(), moved.endsAt(), moved.totalPrice(), moved.version());
         return moved;
     }
 
@@ -181,6 +186,8 @@ public class BookingController {
             if (id == null) throw new DuplicateKeyForIdempotency();
             BookingDto created = getBooking(bid, id);
             enqueue(bid, "booking.created", created);
+            log.info("booking.created business={} booking={} room={} {}..{} price={}",
+                    bid, id, created.roomId(), created.startsAt(), created.endsAt(), created.totalPrice());
             return created;
         } catch (DataIntegrityViolationException e) {
             throw conflict("Этот интервал уже занят. Обновите список свободного времени и выберите другой слот.");
@@ -211,17 +218,22 @@ public class BookingController {
         if (changed == 0) throw conflict("Бронь уже отменена или завершена.");
         BookingDto cancelled = getBooking(bid, id);
         enqueue(bid, "booking.cancelled", cancelled);
+        log.info("booking.cancelled business={} booking={} by={}", bid, id, owner == null ? "admin" : "client");
         return cancelled;
     }
 
     private void enqueue(UUID bid, String type, BookingDto booking) {
         Integer configured = jdbc.queryForObject("SELECT count(*) FROM webhook_endpoint WHERE business_id=?", Integer.class, bid);
-        if (configured == null || configured == 0) return;
+        if (configured == null || configured == 0) {
+            log.debug("outbox.skipped business={} type={} (webhook not configured)", bid, type);
+            return;
+        }
         Map<String, Object> payload = Map.of(
                 "eventId", UUID.randomUUID(), "type", type, "occurredAt", OffsetDateTime.now(),
                 "booking", Map.of("id", booking.id(), "version", booking.version(), "roomId", booking.roomId(),
                         "status", booking.status(), "startsAt", booking.startsAt(), "endsAt", booking.endsAt(), "totalPrice", booking.totalPrice()));
         jdbc.update("INSERT INTO outbox_event(business_id,type,payload) VALUES (?,?,?::jsonb)", bid, type, writeJson(payload));
+        log.info("outbox.enqueued business={} type={} booking={}", bid, type, booking.id());
     }
 
     private PriceAndSchedule validateAndQuote(UUID bid, UUID roomId, OffsetDateTime startsAt, OffsetDateTime endsAt) {

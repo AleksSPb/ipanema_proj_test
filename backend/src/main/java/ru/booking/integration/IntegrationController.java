@@ -1,5 +1,7 @@
 package ru.booking.integration;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -27,6 +29,7 @@ import java.util.UUID;
 @RestController
 @RequestMapping("/api/v1")
 public class IntegrationController {
+    private static final Logger log = LoggerFactory.getLogger(IntegrationController.class);
     private final JdbcTemplate jdbc;
     private final ObjectMapper json;
 
@@ -57,20 +60,29 @@ public class IntegrationController {
         if (secret == null) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Webhook is not configured");
         long epoch;
         try { epoch = Long.parseLong(timestamp); } catch (NumberFormatException ex) { throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid X-Timestamp"); }
-        if (Math.abs(Instant.now().getEpochSecond() - epoch) > 300) throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Webhook timestamp is stale");
-        if (!MessageDigest.isEqual(hmac(secret, timestamp + "." + new String(rawBody, StandardCharsets.UTF_8)), signature.toLowerCase().getBytes(StandardCharsets.UTF_8)))
+        if (Math.abs(Instant.now().getEpochSecond() - epoch) > 300) {
+            log.warn("webhook.incoming.rejected business={} reason=stale timestamp", bid);
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Webhook timestamp is stale");
+        }
+        if (!MessageDigest.isEqual(hmac(secret, timestamp + "." + new String(rawBody, StandardCharsets.UTF_8)), signature.toLowerCase().getBytes(StandardCharsets.UTF_8))) {
+            log.warn("webhook.incoming.rejected business={} reason=invalid signature", bid);
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Invalid webhook signature");
+        }
         IncomingEvent event;
         try { event = json.readValue(rawBody, IncomingEvent.class); }
         catch (Exception ex) { throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid event JSON"); }
         if (event.eventId() == null || event.type() == null || event.bookingId() == null) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Incomplete event");
         Integer inserted = jdbc.query("INSERT INTO inbox_event(business_id,event_id) VALUES (?,?) ON CONFLICT DO NOTHING RETURNING 1",
                 rs -> rs.next() ? rs.getInt(1) : null, bid, event.eventId());
-        if (inserted == null) return ResponseEntity.ok().build();
+        if (inserted == null) {
+            log.info("webhook.incoming.duplicate business={} event={} type={}", bid, event.eventId(), event.type());
+            return ResponseEntity.ok().build();
+        }
         String targetStatus = event.status() == null ? ("booking.cancelled".equals(event.type()) ? "CANCELLED" : null) : event.status();
         if (!"COMPLETED".equals(targetStatus) && !"CANCELLED".equals(targetStatus)) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Unsupported booking status");
         int changed = jdbc.update("UPDATE booking SET status=?,version=version+1 WHERE business_id=? AND id=? AND status='CONFIRMED'", targetStatus, bid, event.bookingId());
         if (changed == 0) throw new ResponseStatusException(HttpStatus.CONFLICT, "Booking is missing or cannot transition from its current status");
+        log.info("webhook.incoming business={} event={} type={} booking={} status={}", bid, event.eventId(), event.type(), event.bookingId(), targetStatus);
         return ResponseEntity.ok().build();
     }
 

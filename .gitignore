@@ -25,6 +25,8 @@ replay_pid*
 
 # Project builds and local configuration
 /backend/target/
+/backend/logs/
+/logs/
 /frontend/node_modules/
 /frontend/dist/
 *.tsbuildinfo

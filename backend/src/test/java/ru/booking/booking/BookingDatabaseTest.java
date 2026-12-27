@@ -1,6 +1,7 @@
 package ru.booking.booking;
 
 import org.junit.jupiter.api.BeforeEach;
+import org.springframework.beans.factory.annotation.Value;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -21,6 +22,8 @@ import tools.jackson.databind.ObjectMapper;
 import ru.booking.integration.IntegrationController;
 import ru.booking.identity.JwtService;
 
+import java.nio.charset.StandardCharsets;
+import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.LocalDate;
 import java.time.ZoneId;
@@ -64,6 +67,7 @@ class BookingDatabaseTest {
     @Autowired ObjectMapper json;
     @Autowired MockMvc mockMvc;
     @Autowired JwtService jwtService;
+    @Value("${app.demo-webhook.secret}") String demoSecret;
     private UUID business;
     private UUID room;
     private UUID client;
@@ -413,6 +417,43 @@ class BookingDatabaseTest {
         mockMvc.perform(post("/api/v1/businesses/" + business + "/bookings/" + otherBooking + "/cancel")
                         .header("Authorization", "Bearer " + jwtService.issue(client)))
                 .andExpect(status().isNotFound());
+    }
+
+    @Test
+    void demoProfileAutoConfiguresWebhookForNewBusiness() throws Exception {
+        String slug = "demo-" + UUID.randomUUID();
+        mockMvc.perform(post("/api/v1/businesses")
+                        .header("Authorization", "Bearer " + jwtService.issue(client))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsString(new ru.booking.tenant.BusinessController.BusinessCreate(
+                                "Demo", slug, "Europe/Moscow"))))
+                .andExpect(status().isCreated());
+
+        String url = jdbc.queryForObject("SELECT url FROM webhook_endpoint WHERE business_id=(SELECT id FROM business WHERE slug=?)",
+                String.class, slug);
+        assertEquals("http://localhost:8080/mock-crm/events", url);
+    }
+
+    @Test
+    void mockCrmReceiverChecksSignatureAndTimestamp() throws Exception {
+        String body = "{\"eventId\":\"demo-event\",\"type\":\"booking.created\"}";
+        String timestamp = Long.toString(Instant.now().getEpochSecond());
+        String signature = new String(IntegrationController.hmac(demoSecret, timestamp + "." + body), StandardCharsets.UTF_8);
+
+        mockMvc.perform(post("/mock-crm/events")
+                        .header("X-Timestamp", timestamp).header("X-Signature", signature)
+                        .contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isOk());
+
+        mockMvc.perform(post("/mock-crm/events")
+                        .header("X-Timestamp", timestamp).header("X-Signature", "bad-signature")
+                        .contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isUnauthorized());
+
+        mockMvc.perform(post("/mock-crm/events")
+                        .header("X-Timestamp", "1").header("X-Signature", signature)
+                        .contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isUnauthorized());
     }
 
     @Test

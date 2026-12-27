@@ -4,16 +4,35 @@
 
 ## Требования
 
-- Java 25 и Maven 3.6+
-- Docker Desktop с Compose
-- Node.js 20 или новее и npm
+- Для запуска через Docker: Docker Desktop с Compose (больше ничего не нужно).
+- Для локальной разработки с hot reload: Java 25, Maven 3.6+, Node.js 20+ и npm.
 
-## Локальный запуск
+## Быстрый запуск (только Docker)
 
-1. В корне проекта запустите PostgreSQL:
+Из корня проекта:
+
+```sh
+docker compose up -d --build
+```
+
+Поднимутся PostgreSQL, backend (jar собирается внутри образа из исходников) и frontend (собирается из `frontend/` и отдаётся через nginx). Откройте [http://localhost:8081](http://localhost:8081). На первом запуске Docker скачает базовые образы и зависимости Maven/npm — это займёт несколько минут.
+
+Логи backend доступны на хосте в `logs/booking.log` (консоль + файл с ротацией 10 МБ / 7 дней / 100 МБ):
+
+```sh
+tail -f logs/booking.log
+# или консольные логи контейнера:
+docker compose logs -f backend
+```
+
+## Локальный запуск (без Docker для backend и frontend)
+
+Если нужна разработка с перезапуском без пересборки образов, сначала остановите контейнеры `backend` и `frontend` (`docker compose stop backend frontend`), чтобы освободить порты 8080 и 8081.
+
+1. В корне проекта запустите только PostgreSQL:
 
    ```sh
-   docker compose up -d
+   docker compose up -d postgres
    ```
 
 2. Запустите backend в отдельном терминале:
@@ -69,15 +88,20 @@ mvn verify
 npm run build
 ```
 
-## Demo webhook
+## Demo webhook и логирование
 
-Для локальной имитации CRM запустите backend с профилем `demo`:
+Профиль `demo` включён **по умолчанию** и автоматически подключает для каждой компании (новой и уже существующей при старте) локальный webhook `http://localhost:8080/mock-crm/events` с демо-секретом из `application-demo.yml`. При создании, переносе и отмене брони событие попадает в outbox и отправляется приёмнику с `X-Timestamp` и `X-Signature`; приёмник проверяет подпись и логирует полученное событие.
 
-```sh
-SPRING_PROFILES_ACTIVE=demo mvn spring-boot:run
+Все события (создание/перенос/отмена брони, постановка в outbox, отправка и приём вебхуков) пишутся в `logs/booking.log` и в консоль backend. Пример строк:
+
+```text
+booking.created business=... booking=... room=... 2026-12-31T14:00Z..2026-12-31T15:00Z price=1000.00
+outbox.enqueued business=... type=booking.created booking=...
+webhook.sent event=... business=... type=booking.created url=http://localhost:8080/mock-crm/events
+mock-crm.received outgoing event: {"eventId":...}
 ```
 
-Задайте webhook компании через `PUT /api/v1/businesses/{bid}/webhook`, например URL `http://localhost:8080/mock-crm/events` и секрет не короче 16 символов. При создании, переносе и отмене записи событие попадёт в outbox и будет отправлено с `X-Timestamp` и `X-Signature`.
+Чтобы отключить демо-режим, задайте другой профиль, например `SPRING_PROFILES_ACTIVE=prod` (тогда webhook настраивается вручную через `PUT /api/v1/businesses/{bid}/webhook`, а секрет нужно задать через переменные окружения). Настройки демо-вебхука можно переопределить через `APP_DEMO_WEBHOOK_URL` и `APP_DEMO_WEBHOOK_SECRET`.
 
 Для входящего события используйте `POST /mock-crm/send/{bid}` в demo-профиле. Приёмник сам рассчитает подпись и передаст событие во входящий API:
 
@@ -98,6 +122,8 @@ SPRING_PROFILES_ACTIVE=demo mvn spring-boot:run
 | `APP_AUTH_TEST_CODE` | Код подтверждения | `0000` |
 | `APP_JWT_SECRET` | Секрет подписи JWT, минимум 32 байта | dev-секрет в `application.yml` |
 | `APP_JWT_TTL` | Срок жизни токена, ISO-8601 Duration | `PT12H` |
-| `SPRING_PROFILES_ACTIVE` | Активный профиль, `demo` включает mock CRM | не задан |
+| `SPRING_PROFILES_ACTIVE` | Активный профиль, `demo` включает mock CRM и авто-вебхук | `demo` |
+| `APP_DEMO_WEBHOOK_URL` | URL локального приёмника в demo-профиле | `http://localhost:8080/mock-crm/events` |
+| `APP_DEMO_WEBHOOK_SECRET` | Секрет подписи демо-вебхука | `demo-webhook-secret-change-me` |
 
 Секреты в production нужно передавать через защищённое хранилище конфигурации, а не хранить в YAML.

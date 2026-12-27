@@ -1,5 +1,8 @@
 package ru.booking.tenant;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
@@ -17,8 +20,21 @@ import java.util.UUID;
 @RestController
 @RequestMapping("/api/v1/businesses")
 public class BusinessController {
+    private static final Logger log = LoggerFactory.getLogger(BusinessController.class);
     private final JdbcTemplate jdbc;
-    public BusinessController(JdbcTemplate jdbc) { this.jdbc = jdbc; }
+    private final boolean demoWebhookEnabled;
+    private final String demoWebhookUrl;
+    private final String demoWebhookSecret;
+
+    public BusinessController(JdbcTemplate jdbc,
+                              @Value("${app.demo-webhook.enabled:false}") boolean demoWebhookEnabled,
+                              @Value("${app.demo-webhook.url:}") String demoWebhookUrl,
+                              @Value("${app.demo-webhook.secret:}") String demoWebhookSecret) {
+        this.jdbc = jdbc;
+        this.demoWebhookEnabled = demoWebhookEnabled;
+        this.demoWebhookUrl = demoWebhookUrl;
+        this.demoWebhookSecret = demoWebhookSecret;
+    }
 
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
@@ -34,6 +50,10 @@ public class BusinessController {
                     (rs, row) -> new BusinessDto(rs.getObject("id", UUID.class), rs.getString("name"), rs.getString("slug"), rs.getString("timezone")),
                     request.name().trim(), request.slug(), request.timezone());
             jdbc.update("INSERT INTO business_member(business_id,user_id,role) VALUES (?,?,'OWNER')", business.id(), userId);
+            if (demoWebhookEnabled) {
+                jdbc.update("INSERT INTO webhook_endpoint(business_id,url,secret) VALUES (?,?,?)", business.id(), demoWebhookUrl, demoWebhookSecret);
+                log.info("demo webhook configured business={} url={}", business.id(), demoWebhookUrl);
+            }
             return business;
         } catch (org.springframework.dao.DuplicateKeyException e) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "Business slug already exists");

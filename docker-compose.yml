@@ -7,5 +7,48 @@ services:
       POSTGRES_PASSWORD: booking
     ports: ["127.0.0.1:5432:5432"]
     volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U booking -d booking"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/booking
+      SPRING_DATASOURCE_USERNAME: booking
+      SPRING_DATASOURCE_PASSWORD: booking
+      LOG_PATH: /var/log/booking
+      APP_AUTH_TEST_MODE: ${APP_AUTH_TEST_MODE:-true}
+      APP_AUTH_TEST_CODE: ${APP_AUTH_TEST_CODE:-0000}
+      APP_JWT_SECRET: ${APP_JWT_SECRET:-local-development-secret-change-before-deploying-32-bytes-minimum}
+      APP_JWT_TTL: ${APP_JWT_TTL:-PT12H}
+      SPRING_PROFILES_ACTIVE: ${SPRING_PROFILES_ACTIVE:-demo}
+      APP_DEMO_WEBHOOK_URL: ${APP_DEMO_WEBHOOK_URL:-http://localhost:8080/mock-crm/events}
+      APP_DEMO_WEBHOOK_SECRET: ${APP_DEMO_WEBHOOK_SECRET:-demo-webhook-secret-change-me}
+    ports: ["8080:8080"]
+    volumes: ["./logs:/var/log/booking"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "exec 3<>/dev/tcp/127.0.0.1/8080"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 10s
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    ports: ["8081:80"]
+    depends_on:
+      backend:
+        condition: service_healthy
+
 volumes:
   pgdata:

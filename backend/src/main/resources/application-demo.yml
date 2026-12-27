@@ -1,0 +1,5 @@
+app:
+  demo-webhook:
+    enabled: true
+    url: ${APP_DEMO_WEBHOOK_URL:http://localhost:8080/mock-crm/events}
+    secret: ${APP_DEMO_WEBHOOK_SECRET:demo-webhook-secret-change-me}
