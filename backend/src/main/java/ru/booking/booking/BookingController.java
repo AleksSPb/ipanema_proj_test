@@ -19,6 +19,7 @@ import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ResponseStatusException;
 import tools.jackson.databind.ObjectMapper;
+import ru.booking.common.ApiErrors;
 import ru.booking.pricing.BookingRules;
 import ru.booking.pricing.PricingService;
 import ru.booking.pricing.Quote;
@@ -60,7 +61,7 @@ public class BookingController {
     public BookingDto createAdmin(@AuthenticationPrincipal UUID userId, @PathVariable UUID bid, @RequestBody AdminCreate body) {
         member(bid, userId);
         if (body.phone() == null || !body.phone().matches("\\+[0-9]{10,15}") || body.name() == null || body.name().isBlank())
-            throw bad("Client name and international phone are required");
+            throw ApiErrors.bad("Client name and international phone are required");
         UUID client = jdbc.queryForObject("INSERT INTO app_user(phone,name) VALUES (?,?) ON CONFLICT(phone) DO UPDATE SET name=excluded.name RETURNING id",
                 UUID.class, body.phone(), body.name().trim());
         return create(bid, client, body.name().trim(), body.roomId(), body.startsAt(), body.endsAt(), null, null);
@@ -71,15 +72,15 @@ public class BookingController {
     public BookingDto move(@AuthenticationPrincipal UUID userId, @PathVariable UUID bid, @PathVariable UUID id, @RequestBody MoveRequest body) {
         member(bid, userId);
         BookingDto current = getBooking(bid, id);
-        if (current.status().equals("CANCELLED")) throw conflict("Отменённую бронь нельзя перенести.");
-        if (current.version() != body.version()) throw conflict("Бронь была изменена другим запросом. Обновите список и попробуйте снова.");
+        if (current.status().equals("CANCELLED")) throw ApiErrors.conflict("Отменённую бронь нельзя перенести.");
+        if (current.version() != body.version()) throw ApiErrors.conflict("Бронь была изменена другим запросом. Обновите список и попробуйте снова.");
         PriceAndSchedule checked = validateAndQuote(bid, body.roomId(), body.startsAt(), body.endsAt());
         String price = writeJson(checked.quote().breakdown());
         try {
             int changed = jdbc.update("UPDATE booking SET room_id=?,starts_at=?,ends_at=?,total_price=?,price_breakdown=?::jsonb,version=version+1 WHERE business_id=? AND id=? AND version=? AND status='CONFIRMED'",
                     body.roomId(), body.startsAt(), body.endsAt(), checked.quote().total(), price, bid, id, body.version());
-            if (changed == 0) throw conflict("Бронь была изменена другим запросом. Обновите список и попробуйте снова.");
-        } catch (DataIntegrityViolationException e) { throw conflict("Этот интервал уже занят. Выберите другое время."); }
+            if (changed == 0) throw ApiErrors.conflict("Бронь была изменена другим запросом. Обновите список и попробуйте снова.");
+        } catch (DataIntegrityViolationException e) { throw ApiErrors.conflict("Этот интервал уже занят. Выберите другое время."); }
         BookingDto moved = getBooking(bid, id);
         enqueue(bid, "booking.updated", moved);
         log.info("booking.updated business={} booking={} room={} {}..{} price={} version={}",
@@ -109,9 +110,8 @@ public class BookingController {
         BusinessDto business = business(slug); RoomConfig room = room(business.id(), id);
         int requestedDuration = durationMinutes == null ? room.minDurationMinutes() : durationMinutes;
         if (requestedDuration < room.minDurationMinutes() || requestedDuration % room.slotMinutes() != 0) {
-            throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY,
-                    "Длительность должна быть не меньше " + room.minDurationMinutes()
-                            + " минут и кратна шагу бронирования " + room.slotMinutes() + " минут.");
+            throw ApiErrors.unprocessable("Длительность должна быть не меньше " + room.minDurationMinutes()
+                    + " минут и кратна шагу бронирования " + room.slotMinutes() + " минут.");
         }
         ZoneId zone = ZoneId.of(business.timezone());
         List<ScheduleInterval> intervals = schedule(business.id(), id);
@@ -144,7 +144,7 @@ public class BookingController {
     public BookingDto createClient(@AuthenticationPrincipal UUID userId, @PathVariable String slug,
                                    @RequestHeader("Idempotency-Key") String key, @RequestBody ClientCreate body) {
         BusinessDto business = business(slug);
-        if (key == null || key.isBlank() || key.length() > 200) throw bad("Idempotency-Key is required");
+        if (key == null || key.isBlank() || key.length() > 200) throw ApiErrors.bad("Idempotency-Key is required");
         if (body.name() != null && !body.name().isBlank()) jdbc.update("UPDATE app_user SET name=? WHERE id=?", body.name().trim(), userId);
         String fingerprint = fingerprint(userId, body);
         UUID previousId = jdbc.query("SELECT id FROM booking WHERE business_id=? AND idempotency_key=?",
@@ -174,7 +174,7 @@ public class BookingController {
     @Transactional
     public BookingDto cancelMine(@AuthenticationPrincipal UUID userId, @PathVariable UUID id) {
         UUID bid = jdbc.query("SELECT business_id FROM booking WHERE id=? AND client_id=?", rs -> rs.next() ? rs.getObject(1, UUID.class) : null, id, userId);
-        if (bid == null) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Booking not found");
+        if (bid == null) throw ApiErrors.notFound("Booking not found");
         return cancel(bid, id, userId);
     }
 
@@ -190,7 +190,7 @@ public class BookingController {
                     bid, id, created.roomId(), created.startsAt(), created.endsAt(), created.totalPrice());
             return created;
         } catch (DataIntegrityViolationException e) {
-            throw conflict("Этот интервал уже занят. Обновите список свободного времени и выберите другой слот.");
+            throw ApiErrors.conflict("Этот интервал уже занят. Обновите список свободного времени и выберите другой слот.");
         }
     }
 
@@ -200,7 +200,7 @@ public class BookingController {
         if (!old.client().id().equals(userId) || !java.util.Objects.equals(stored, fingerprint) || !old.roomId().equals(body.roomId())
                 || !old.startsAt().toInstant().equals(body.startsAt().toInstant())
                 || !old.endsAt().toInstant().equals(body.endsAt().toInstant()))
-            throw conflict("Idempotency key was already used with a different request");
+            throw ApiErrors.conflict("Idempotency key was already used with a different request");
         return old;
     }
 
@@ -215,7 +215,7 @@ public class BookingController {
     private BookingDto cancel(UUID bid, UUID id, UUID owner) {
         String sql = "UPDATE booking SET status='CANCELLED',version=version+1 WHERE business_id=? AND id=? AND status='CONFIRMED'" + (owner == null ? "" : " AND client_id=?");
         int changed = owner == null ? jdbc.update(sql, bid, id) : jdbc.update(sql, bid, id, owner);
-        if (changed == 0) throw conflict("Бронь уже отменена или завершена.");
+        if (changed == 0) throw ApiErrors.conflict("Бронь уже отменена или завершена.");
         BookingDto cancelled = getBooking(bid, id);
         enqueue(bid, "booking.cancelled", cancelled);
         log.info("booking.cancelled business={} booking={} by={}", bid, id, owner == null ? "admin" : "client");
@@ -237,13 +237,13 @@ public class BookingController {
     }
 
     private PriceAndSchedule validateAndQuote(UUID bid, UUID roomId, OffsetDateTime startsAt, OffsetDateTime endsAt) {
-        if (startsAt == null || endsAt == null) throw bad("Booking times are required");
+        if (startsAt == null || endsAt == null) throw ApiErrors.bad("Booking times are required");
         RoomConfig room = room(bid, roomId);
         String timezone = jdbc.queryForObject("SELECT timezone FROM business WHERE id=?", String.class, bid);
         ZoneId zone = ZoneId.of(timezone);
         try { BookingRules.validate(startsAt.toZonedDateTime(), endsAt.toZonedDateTime(), ZonedDateTime.now(zone), zone,
                 room.slotMinutes(), room.minDurationMinutes(), schedule(bid, roomId)); }
-        catch (IllegalArgumentException e) { throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY, e.getMessage()); }
+        catch (IllegalArgumentException e) { throw ApiErrors.unprocessable(e.getMessage()); }
         return new PriceAndSchedule(quote(bid, roomId, startsAt, endsAt));
     }
 
@@ -253,7 +253,7 @@ public class BookingController {
                 (rs, row) -> new TariffRule(rs.getInt(1), rs.getInt(2), rs.getInt(3), rs.getInt(4), rs.getBigDecimal(5)), bid, roomId);
         String timezone = jdbc.queryForObject("SELECT timezone FROM business WHERE id=?", String.class, bid);
         try { return pricing.quote(startsAt.atZoneSameInstant(ZoneId.of(timezone)), endsAt.atZoneSameInstant(ZoneId.of(timezone)), room.slotMinutes(), tariffs); }
-        catch (IllegalArgumentException e) { throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY, e.getMessage()); }
+        catch (IllegalArgumentException e) { throw ApiErrors.unprocessable(e.getMessage()); }
     }
 
     private List<ScheduleInterval> schedule(UUID bid, UUID roomId) {
@@ -263,28 +263,26 @@ public class BookingController {
     private RoomConfig room(UUID bid, UUID id) {
         RoomConfig r = jdbc.query("SELECT id,slot_minutes,min_duration_minutes,active FROM room WHERE business_id=? AND id=?",
                 rs -> rs.next() ? new RoomConfig(rs.getObject(1, UUID.class), rs.getInt(2), rs.getInt(3), rs.getBoolean(4)) : null, bid, id);
-        if (r == null || !r.active()) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Active room not found");
+        if (r == null || !r.active()) throw ApiErrors.notFound("Active room not found");
         return r;
     }
     private BusinessDto business(String slug) {
         BusinessDto b = jdbc.query("SELECT id,name,slug,timezone FROM business WHERE slug=?", rs -> rs.next() ? new BusinessDto(rs.getObject(1, UUID.class), rs.getString(2), rs.getString(3), rs.getString(4)) : null, slug);
-        if (b == null) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Business not found");
+        if (b == null) throw ApiErrors.notFound("Business not found");
         return b;
     }
     private String businessName(UUID id) { return jdbc.queryForObject("SELECT name FROM business WHERE id=?", String.class, id); }
     private BookingDto getBooking(UUID bid, UUID id) {
         return jdbc.query("SELECT b.id,b.room_id,r.name,b.starts_at,b.ends_at,b.status,b.total_price,b.version,u.id client_id,u.name client_name,u.phone,b.price_breakdown FROM booking b JOIN room r ON r.id=b.room_id JOIN app_user u ON u.id=b.client_id WHERE b.business_id=? AND b.id=?",
                 rs -> {
-                    if (!rs.next()) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Booking not found");
+                    if (!rs.next()) throw ApiErrors.notFound("Booking not found");
                     List<?> breakdown;
                     try { breakdown = json.readValue(rs.getString("price_breakdown"), List.class); } catch (Exception e) { breakdown = List.of(); }
                     return new BookingDto(rs.getObject("id", UUID.class), rs.getObject("room_id", UUID.class), rs.getString("name"), rs.getObject("starts_at", OffsetDateTime.class), rs.getObject("ends_at", OffsetDateTime.class), rs.getString("status"), rs.getBigDecimal("total_price"), rs.getInt("version"), new ClientDto(rs.getObject("client_id", UUID.class), rs.getString("client_name"), rs.getString("phone")), breakdown);
                 }, bid, id);
     }
     private void member(UUID bid, UUID user) { BusinessController.requireMember(jdbc, bid, user); }
-    private static void validRange(OffsetDateTime from, OffsetDateTime to) { if (from == null || to == null || !from.isBefore(to)) throw bad("Invalid date range"); }
-    private static ResponseStatusException bad(String text) { return new ResponseStatusException(HttpStatus.BAD_REQUEST, text); }
-    private static ResponseStatusException conflict(String text) { return new ResponseStatusException(HttpStatus.CONFLICT, text); }
+    private static void validRange(OffsetDateTime from, OffsetDateTime to) { if (from == null || to == null || !from.isBefore(to)) throw ApiErrors.bad("Invalid date range"); }
     private String writeJson(Object value) { try { return json.writeValueAsString(value); } catch (Exception e) { throw new IllegalStateException("Could not serialize booking price", e); } }
 
     public record AdminCreate(UUID roomId, OffsetDateTime startsAt, OffsetDateTime endsAt, String phone, String name) {}
