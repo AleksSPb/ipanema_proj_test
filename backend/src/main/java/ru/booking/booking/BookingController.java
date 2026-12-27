@@ -25,7 +25,8 @@ import ru.booking.pricing.PricingService;
 import ru.booking.pricing.Quote;
 import ru.booking.pricing.ScheduleInterval;
 import ru.booking.pricing.TariffRule;
-import ru.booking.tenant.BusinessController;
+import ru.booking.tenant.BusinessDto;
+import ru.booking.tenant.BusinessService;
 
 import java.time.OffsetDateTime;
 import java.time.ZoneId;
@@ -43,9 +44,12 @@ public class BookingController {
     private static final Logger log = LoggerFactory.getLogger(BookingController.class);
     private final JdbcTemplate jdbc;
     private final ObjectMapper json;
+    private final BusinessService businessService;
     private final PricingService pricing = new PricingService();
 
-    public BookingController(JdbcTemplate jdbc, ObjectMapper json) { this.jdbc = jdbc; this.json = json; }
+    public BookingController(JdbcTemplate jdbc, ObjectMapper json, BusinessService businessService) {
+        this.jdbc = jdbc; this.json = json; this.businessService = businessService;
+    }
 
     @GetMapping("/businesses/{bid}/bookings")
     public List<BookingDto> listAdmin(@AuthenticationPrincipal UUID userId, @PathVariable UUID bid,
@@ -281,7 +285,7 @@ public class BookingController {
                     return new BookingDto(rs.getObject("id", UUID.class), rs.getObject("room_id", UUID.class), rs.getString("name"), rs.getObject("starts_at", OffsetDateTime.class), rs.getObject("ends_at", OffsetDateTime.class), rs.getString("status"), rs.getBigDecimal("total_price"), rs.getInt("version"), new ClientDto(rs.getObject("client_id", UUID.class), rs.getString("client_name"), rs.getString("phone")), breakdown);
                 }, bid, id);
     }
-    private void member(UUID bid, UUID user) { BusinessController.requireMember(jdbc, bid, user); }
+    private void member(UUID bid, UUID user) { businessService.requireMember(bid, user); }
     private static void validRange(OffsetDateTime from, OffsetDateTime to) { if (from == null || to == null || !from.isBefore(to)) throw ApiErrors.bad("Invalid date range"); }
     private String writeJson(Object value) { try { return json.writeValueAsString(value); } catch (Exception e) { throw new IllegalStateException("Could not serialize booking price", e); } }
 
@@ -296,5 +300,4 @@ public class BookingController {
     private record RoomConfig(UUID id, int slotMinutes, int minDurationMinutes, boolean active) {}
     private record PriceAndSchedule(Quote quote) {}
     private static final class DuplicateKeyForIdempotency extends RuntimeException {}
-    private record BusinessDto(UUID id, String name, String slug, String timezone) {}
 }

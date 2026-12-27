@@ -16,7 +16,7 @@ import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ResponseStatusException;
 import ru.booking.pricing.ScheduleInterval;
 import ru.booking.pricing.TariffRule;
-import ru.booking.tenant.BusinessController;
+import ru.booking.tenant.BusinessService;
 
 import java.util.List;
 import java.util.UUID;
@@ -28,7 +28,10 @@ import java.time.ZonedDateTime;
 @RequestMapping("/api/v1/businesses/{bid}/rooms")
 public class RoomController {
     private final JdbcTemplate jdbc;
-    public RoomController(JdbcTemplate jdbc) { this.jdbc = jdbc; }
+    private final BusinessService businessService;
+    public RoomController(JdbcTemplate jdbc, BusinessService businessService) {
+        this.jdbc = jdbc; this.businessService = businessService;
+    }
 
     @GetMapping
     public List<RoomDto> list(@AuthenticationPrincipal UUID userId, @PathVariable UUID bid) {
@@ -139,7 +142,7 @@ public class RoomController {
         return rules;
     }
 
-    private void member(UUID bid, UUID userId) { BusinessController.requireMember(jdbc, bid, userId); }
+    private void member(UUID bid, UUID userId) { businessService.requireMember(bid, userId); }
     private void requireRoom(UUID bid, UUID id) {
         Integer count = jdbc.queryForObject("SELECT count(*) FROM room WHERE business_id=? AND id=?", Integer.class, bid, id);
         if (count == null || count == 0) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Room not found");
