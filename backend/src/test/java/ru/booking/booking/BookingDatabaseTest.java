@@ -420,6 +420,52 @@ class BookingDatabaseTest {
     }
 
     @Test
+    void allDaysTariffAppliesToEveryWeekdayAndSpecificDayOverridesIt() throws Exception {
+        jdbc.update("INSERT INTO business_member(business_id,user_id,role) VALUES (?,?,'OWNER')", business, client);
+        for (int day = 1; day <= 7; day++) {
+            jdbc.update("INSERT INTO room_schedule(business_id,room_id,day_of_week,open_minute,close_minute) VALUES (?,?,?,?,?)",
+                    business, room, day, 600, 660);
+        }
+        String url = "/api/v1/businesses/" + business + "/rooms/" + room + "/tariffs";
+        String auth = "Bearer " + jwtService.issue(client);
+        String allDays = "[{\"dayOfWeek\":0,\"fromMinute\":600,\"toMinute\":660,\"minDurationMinutes\":0,\"pricePerHour\":150.00}]";
+
+        mockMvc.perform(put(url).header("Authorization", auth)
+                        .contentType(MediaType.APPLICATION_JSON).content(allDays))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(1))
+                .andExpect(jsonPath("$[0].dayOfWeek").value(0));
+
+        assertEquals(1, jdbc.queryForObject("SELECT count(*) FROM tariff_rule WHERE business_id=? AND room_id=?",
+                Integer.class, business, room));
+
+        for (OffsetDateTime slot : List.of(start, start.plusDays(2))) {
+            mockMvc.perform(post("/api/v1/public/test-" + business + "/quote")
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(json.writeValueAsString(new SlotRequest(room, slot, slot.plusHours(1)))))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.total").value(150.00));
+        }
+
+        String withOverride = "[{\"dayOfWeek\":0,\"fromMinute\":600,\"toMinute\":660,\"minDurationMinutes\":0,\"pricePerHour\":150.00},"
+                + "{\"dayOfWeek\":1,\"fromMinute\":600,\"toMinute\":660,\"minDurationMinutes\":0,\"pricePerHour\":200.00}]";
+        mockMvc.perform(put(url).header("Authorization", auth)
+                        .contentType(MediaType.APPLICATION_JSON).content(withOverride))
+                .andExpect(status().isOk());
+
+        mockMvc.perform(post("/api/v1/public/test-" + business + "/quote")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsString(new SlotRequest(room, start, start.plusHours(1)))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.total").value(200.00));
+        mockMvc.perform(post("/api/v1/public/test-" + business + "/quote")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsString(new SlotRequest(room, start.plusDays(2), start.plusDays(2).plusHours(1)))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.total").value(150.00));
+    }
+
+    @Test
     void demoProfileAutoConfiguresWebhookForNewBusiness() throws Exception {
         String slug = "demo-" + UUID.randomUUID();
         mockMvc.perform(post("/api/v1/businesses")
