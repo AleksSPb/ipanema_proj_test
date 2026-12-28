@@ -31,4 +31,12 @@ replay_pid*
 /frontend/dist/
 *.tsbuildinfo
 .env
+.env.*
+!.env.example
 .DS_Store
+Thumbs.db
+
+# IDE
+.idea/
+*.iml
+.vscode/
