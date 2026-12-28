@@ -17,3 +17,7 @@ app:
     test-code: ${APP_AUTH_TEST_CODE:0000}
     jwt-secret: ${APP_JWT_SECRET:local-development-secret-change-before-deploying-32-bytes-minimum}
     token-ttl: ${APP_JWT_TTL:PT12H}
+  webhook:
+    poll-delay-ms: ${APP_WEBHOOK_POLL_DELAY_MS:10000}
+    connect-timeout-ms: ${APP_WEBHOOK_CONNECT_TIMEOUT_MS:2000}
+    read-timeout-ms: ${APP_WEBHOOK_READ_TIMEOUT_MS:5000}

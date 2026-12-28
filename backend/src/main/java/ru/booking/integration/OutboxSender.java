@@ -12,25 +12,33 @@ import java.util.UUID;
 @Service
 public class OutboxSender {
     private static final Logger log = LoggerFactory.getLogger(OutboxSender.class);
+    private static final int BATCH_SIZE = 20;
     private final WebhookRepository webhooks;
-    private final RestClient http = RestClient.builder().build();
+    private final RestClient http;
 
-    public OutboxSender(WebhookRepository webhooks) { this.webhooks = webhooks; }
-
-    @Scheduled(fixedDelayString = "${app.webhook.poll-delay-ms:10000}")
-    public void dispatch() {
-        webhooks.resetStaleSending();
-        webhooks.findDuePendingEvents().forEach(this::sendOne);
+    public OutboxSender(WebhookRepository webhooks, RestClient webhookRestClient) {
+        this.webhooks = webhooks;
+        this.http = webhookRestClient;
     }
 
-    private void sendOne(UUID id) {
-        WebhookRepository.OutboxEvent row = webhooks.findPendingWithEndpoint(id).orElse(null);
-        if (row == null) {
-            webhooks.failWithoutEndpoint(id);
-            log.warn("webhook.failed event={} reason=no endpoint configured", id);
+    @Scheduled(fixedDelayString = "${app.webhook.poll-delay-ms:10000}", scheduler = "webhookTaskScheduler")
+    public void dispatch() {
+        webhooks.resetStaleSending();
+        webhooks.claimBatch(UUID.randomUUID(), BATCH_SIZE).forEach(this::sendOne);
+    }
+
+    private void sendOne(WebhookRepository.ClaimedEvent row) {
+        UUID id = row.id();
+        UUID token = row.claimToken();
+        if (row.url() == null || row.secret() == null) {
+            if (webhooks.failWithoutEndpoint(id, token) > 0) {
+                log.warn("webhook.failed event={} reason=no endpoint configured", id);
+            } else {
+                log.warn("webhook.lease-lost event={} business={} type={} reason=no endpoint configured",
+                        id, row.businessId(), row.type());
+            }
             return;
         }
-        if (webhooks.claim(id) == 0) return;
         String timestamp = Long.toString(Instant.now().getEpochSecond());
         String signature = new String(WebhookSignature.hmac(row.secret(), timestamp + "." + row.payload()),
                 java.nio.charset.StandardCharsets.UTF_8);
@@ -38,10 +46,18 @@ public class OutboxSender {
             http.post().uri(row.url()).header("Content-Type", "application/json")
                     .header("X-Timestamp", timestamp).header("X-Signature", signature)
                     .body(row.payload()).retrieve().toBodilessEntity();
-            webhooks.markSent(id);
+            if (webhooks.markSent(id, token) == 0) {
+                log.warn("webhook.lease-lost event={} business={} type={} url={} reason=late success",
+                        id, row.businessId(), row.type(), row.url());
+                return;
+            }
             log.info("webhook.sent event={} business={} type={} url={}", id, row.businessId(), row.type(), row.url());
         } catch (Exception ex) {
-            webhooks.scheduleRetry(id);
+            if (webhooks.scheduleRetry(id, token) == 0) {
+                log.warn("webhook.lease-lost event={} business={} type={} url={} reason=late failure",
+                        id, row.businessId(), row.type(), row.url());
+                return;
+            }
             log.warn("webhook.retry event={} business={} type={} url={} error={}",
                     id, row.businessId(), row.type(), row.url(), ex.getMessage());
         }
