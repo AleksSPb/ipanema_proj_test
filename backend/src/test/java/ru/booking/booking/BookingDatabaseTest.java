@@ -169,12 +169,12 @@ class BookingDatabaseTest {
                 business, room, 1, 600, 660, 0, new BigDecimal("100.00"));
         String slug = "test-" + business;
         OffsetDateTime from = OffsetDateTime.parse("2027-01-04T10:00:00+03:00");
-        var body = new BookingController.ClientCreate(room, from, from.plusHours(1), "Client");
+        var body = new ClientCreate(room, from, from.plusHours(1), "Client");
         var created = bookings.createClient(client, slug, "request-1", body);
         var duplicate = bookings.createClient(client, slug, "request-1", body);
         assertEquals(created.id(), duplicate.id());
 
-        var changedBody = new BookingController.ClientCreate(room, from, from.plusHours(1), "Different name");
+        var changedBody = new ClientCreate(room, from, from.plusHours(1), "Different name");
         assertThrows(ResponseStatusException.class, () -> bookings.createClient(client, slug, "request-1", changedBody));
         UUID anotherClient = UUID.randomUUID();
         jdbc.update("INSERT INTO app_user(id,phone,name) VALUES (?,?,?)", anotherClient, "+1" + anotherClient.toString().replace("-", ""), "Other");
@@ -189,7 +189,7 @@ class BookingDatabaseTest {
                     business, room, day, 0, 1440, 0, new BigDecimal("100.00"));
         }
         OffsetDateTime from = OffsetDateTime.parse("2027-01-04T00:00:00+03:00");
-        var body = new BookingController.ClientCreate(room, from, from.plusHours(48), "Client");
+        var body = new ClientCreate(room, from, from.plusHours(48), "Client");
 
         var created = bookings.createClient(client, "test-" + business, "two-day-booking", body);
 
@@ -245,7 +245,7 @@ class BookingDatabaseTest {
 
     @Test
     void quoteHttpErrorExplainsClosedSchedule() throws Exception {
-        var body = new BookingController.SlotRequest(room, start, start.plusHours(1));
+        var body = new SlotRequest(room, start, start.plusHours(1));
 
         mockMvc.perform(post("/api/v1/public/test-" + business + "/quote")
                         .contentType(MediaType.APPLICATION_JSON)
@@ -259,7 +259,7 @@ class BookingDatabaseTest {
     void quoteHttpErrorExplainsWhenDurationDoesNotFitSchedule() throws Exception {
         jdbc.update("INSERT INTO room_schedule(business_id,room_id,day_of_week,open_minute,close_minute) VALUES (?,?,?,?,?)",
                 business, room, 1, 600, 660);
-        var body = new BookingController.SlotRequest(room, start, start.plusHours(2));
+        var body = new SlotRequest(room, start, start.plusHours(2));
 
         mockMvc.perform(post("/api/v1/public/test-" + business + "/quote")
                         .contentType(MediaType.APPLICATION_JSON)
@@ -276,7 +276,7 @@ class BookingDatabaseTest {
         jdbc.update("INSERT INTO tariff_rule(business_id,room_id,day_of_week,from_minute,to_minute,min_duration_minutes,price_per_hour) VALUES (?,?,?,?,?,?,?)",
                 business, room, 1, 600, 660, 0, new BigDecimal("100.00"));
         insert(start, start.plusHours(1), "CONFIRMED", business, room, client);
-        var body = new BookingController.ClientCreate(room, start, start.plusHours(1), "Client");
+        var body = new ClientCreate(room, start, start.plusHours(1), "Client");
 
         mockMvc.perform(post("/api/v1/public/test-" + business + "/bookings")
                         .header("Authorization", "Bearer " + jwtService.issue(client))
@@ -355,7 +355,7 @@ class BookingDatabaseTest {
         mockMvc.perform(patch(url)
                         .header("Authorization", auth)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content(json.writeValueAsString(new BookingController.MoveRequest(room, start.plusHours(2), start.plusHours(4), 0))))
+                        .content(json.writeValueAsString(new MoveRequest(room, start.plusHours(2), start.plusHours(4), 0))))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("CONFIRMED"))
                 .andExpect(jsonPath("$.version").value(1))
@@ -367,7 +367,7 @@ class BookingDatabaseTest {
         mockMvc.perform(patch(url)
                         .header("Authorization", auth)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content(json.writeValueAsString(new BookingController.MoveRequest(room, start.plusHours(5), start.plusHours(6), 0))))
+                        .content(json.writeValueAsString(new MoveRequest(room, start.plusHours(5), start.plusHours(6), 0))))
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.detail").value("Бронь была изменена другим запросом. Обновите список и попробуйте снова."));
     }
